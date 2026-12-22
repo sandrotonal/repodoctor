@@ -44,8 +44,8 @@ describe("repodoctor CLI", () => {
   it("renders the panel style without animation in non-TTY mode", async () => {
     const { stdout, code } = await runCli(["--style", "panel"]);
     expect(code).toBe(0);
-    expect(stdout).toContain("╔");
-    expect(stdout).toContain("R E P O D O C T O R");
+    expect(stdout).toContain("RepoDoctor");
+    expect(stdout).toContain("─");
     expect(stdout).toContain("Health");
   });
 

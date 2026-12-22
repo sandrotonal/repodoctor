@@ -58,12 +58,12 @@ describe("formatScan (plain)", () => {
 describe("formatScan (panel)", () => {
   it("renders a bordered header, category panels and a health panel", () => {
     const output = formatScan(result, "panel");
-    expect(output).toContain("╔");
-    expect(output).toContain("R E P O D O C T O R");
+    expect(output).toContain("RepoDoctor");
+    expect(output).toContain("─");
     expect(output).toContain("Node.js");
     expect(output).toContain("[WARN] Node version mismatch");
     expect(output).toContain("[FAIL] Dirty worktree");
-    expect(output).toContain("Health 92/100 EXCELLENT");
+    expect(output).toContain("92/100 EXCELLENT");
     expect(output).toContain("Scan completed.");
   });
 

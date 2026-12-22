@@ -1,19 +1,18 @@
 import chalk from "chalk";
-import { centerText, gradient, type RGB } from "./theme.js";
+import { centerText, type RGB } from "./theme.js";
+import { TOOL_VERSION } from "../core/version.js";
 
-export const BRAND_START: RGB = [0, 196, 255];
-export const BRAND_END: RGB = [255, 106, 255];
+// Retained as neutral monochrome-accent exports for backwards compatibility
+export const BRAND_START: RGB = [228, 228, 231];
+export const BRAND_END: RGB = [161, 161, 170];
 
-export const PULSE_WAVE = "▁▁▁▁▁▂▃▄▅▆▇█▇▆▅▄▃▂▁▁▁▁▁▁▂▃▄▅▆▇█▇▆▅▄▃▁▁▁▁▁";
+export const PULSE_WAVE = "───────────────────────────────";
 
-export const WORDMARK = "R E P O D O C T O R";
+export const WORDMARK = "RepoDoctor";
 
 export function renderLogo(inner: number): string[] {
   return [
-    centerText(gradient(PULSE_WAVE, BRAND_START, BRAND_END), inner),
-    "",
-    centerText(gradient(WORDMARK, BRAND_START, BRAND_END), inner),
-    "",
-    centerText(chalk.dim("Diagnose before you waste time debugging it."), inner),
+    centerText(`${chalk.bold.white(WORDMARK)}  ${chalk.dim(`v${TOOL_VERSION}`)}`, inner),
+    centerText(chalk.dim("Local-first repository health & security diagnostics"), inner),
   ];
 }

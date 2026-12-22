@@ -2,7 +2,7 @@ import chalk from "chalk";
 import type { Diagnostic, HealthGrade, ScanResult, Severity } from "../core/types.js";
 import { CATEGORY_ORDER, categoryOf } from "../core/categories.js";
 import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
-import { clamp, gradient, padAnsi, segmentBar, visibleLength, wordWrap } from "./theme.js";
+import { clamp, segmentBar, wordWrap } from "./theme.js";
 import { renderLogo } from "./logo.js";
 
 export type ScanStyle = "plain" | "panel";
@@ -155,11 +155,12 @@ function formatPanelScan(result: ScanResult, locale: SupportedLocale): string {
 }
 
 function renderHeader(inner: number): string {
-  const border = chalk.cyan;
+  const rule = chalk.dim("─".repeat(inner));
   return [
-    border(`╔${"═".repeat(inner)}╗`),
-    ...renderLogo(inner).map((row) => `║${padAnsi(row, inner)}║`),
-    border(`╚${"═".repeat(inner)}╝`),
+    "",
+    ...renderLogo(inner),
+    chalk.dim(rule),
+    "",
   ].join("\n");
 }
 
@@ -170,31 +171,30 @@ function renderCategoryPanel(
   locale: SupportedLocale,
 ): string {
   const worst = worstSeverity(diagnostics);
-  const color = SEVERITY_COLORS[worst];
-
-  const dashes = Math.max(2, inner - 3 - visibleLength(category));
-
+  const titleColor = worst === "critical" ? chalk.red : worst === "warning" ? chalk.yellow : chalk.white;
+  const heading = `${titleColor.bold(category)} ${chalk.dim(`(${diagnostics.length})`)}`;
   const body: string[] = [];
+
   for (const rawDiagnostic of diagnostics) {
     const diagnostic = translateDiagnostic(rawDiagnostic, locale);
     const label = SEVERITY_LABELS[diagnostic.severity];
     const itemColor = SEVERITY_COLORS[diagnostic.severity];
     const head = `${itemColor(label)} ${sanitizeAnsi(diagnostic.title)}`;
+    const indent = " ".repeat(label.length + 1);
 
-    body.push(...wordWrap(head, inner - 2));
+    body.push(...wordWrap(head, inner - 2).map((l) => `  ${l}`));
 
     if (diagnostic.message) {
-      body.push(...wordWrap(chalk.dim(sanitizeAnsi(diagnostic.message)), inner - 2).map((l) => `  ${l}`));
+      body.push(...wordWrap(chalk.dim(sanitizeAnsi(diagnostic.message)), inner - 2 - indent.length).map((l) => `  ${indent}${l}`));
     }
     if (diagnostic.recommendation) {
-      body.push(...wordWrap(chalk.dim(`-> ${sanitizeAnsi(diagnostic.recommendation)}`), inner - 2).map((l) => `  ${l}`));
+      body.push(...wordWrap(chalk.dim(`→ ${sanitizeAnsi(diagnostic.recommendation)}`), inner - 2 - indent.length).map((l) => `  ${indent}${l}`));
     }
   }
 
   return [
-    `${color("╭")}${color("─")} ${gradient(category, [0, 196, 255], [255, 106, 255])} ${color("─".repeat(dashes))}${color("╮")}`,
-    ...body.map((line) => `${color("│")} ${padAnsi(line, inner - 2)} ${color("│")}`),
-    `${color("╰")}${color("─".repeat(inner))}${color("╯")}`,
+    heading,
+    ...body,
     "",
   ].join("\n");
 }
@@ -202,10 +202,8 @@ function renderCategoryPanel(
 function renderHealthPanel(result: ScanResult, inner: number, locale: SupportedLocale): string {
   const m = getMessages(locale);
   const gradeColor = healthColor(result.health.grade);
-  const barWidth = Math.max(8, inner - 24);
+  const barWidth = Math.max(12, Math.min(36, inner - 32));
   const bar = segmentBar(result.health.score / 100, barWidth);
-  const title = gradeColor(`${m.health} ${result.health.score}/100 ${m.grades[result.health.grade]}`);
-  const dashes = Math.max(2, inner - 3 - visibleLength(title));
 
   const counts = { critical: 0, warning: 0, info: 0 };
   for (const diagnostic of result.diagnostics) {
@@ -213,12 +211,10 @@ function renderHealthPanel(result: ScanResult, inner: number, locale: SupportedL
       counts[diagnostic.severity as keyof typeof counts] += 1;
     }
   }
-  const summary = `${counts.critical} ${m.critical} ${chalk.dim("·")} ${counts.warning} ${m.warning} ${chalk.dim("·")} ${counts.info} ${m.info.toLowerCase()}`;
 
   const lines = [
-    `${chalk.cyan("╭")}${chalk.cyan("─")} ${title} ${chalk.cyan("─".repeat(dashes))}${chalk.cyan("╮")}`,
-    `${chalk.cyan("│")} ${padAnsi(gradeColor(bar), inner - 2)} ${chalk.cyan("│")}`,
-    `${chalk.cyan("│")} ${padAnsi(summary, inner - 2)} ${chalk.cyan("│")}`,
+    chalk.dim("─".repeat(inner)),
+    `${chalk.bold(m.health)}  ${chalk.bold(gradeColor(`${result.health.score}/100`))} ${gradeColor(m.grades[result.health.grade])}  ${gradeColor(bar)}`,
   ];
 
   const secScore = result.health.securityScore;
@@ -226,18 +222,24 @@ function renderHealthPanel(result: ScanResult, inner: number, locale: SupportedL
   if (secScore !== undefined && relScore !== undefined) {
     const secColor = healthColor(result.health.securityGrade ?? result.health.grade);
     const relColor = healthColor(result.health.reliabilityGrade ?? result.health.grade);
-    const dualSummary = `${m.security}: ${secColor(`${secScore}/100`)} ${chalk.dim("·")} ${m.reliability}: ${relColor(`${relScore}/100`)}`;
-    lines.push(`${chalk.cyan("│")} ${padAnsi(dualSummary, inner - 2)} ${chalk.cyan("│")}`);
+    lines.push(
+      `${m.security}: ${secColor(`${secScore}/100`)}  ${chalk.dim("·")}  ${m.reliability}: ${relColor(`${relScore}/100`)}  ${chalk.dim("·")}  ${counts.critical} ${m.critical}, ${counts.warning} ${m.warning}, ${counts.info} ${m.info.toLowerCase()}`,
+    );
+  } else {
+    lines.push(
+      `${counts.critical} ${m.critical}  ${chalk.dim("·")}  ${counts.warning} ${m.warning}  ${chalk.dim("·")}  ${counts.info} ${m.info.toLowerCase()}`,
+    );
   }
 
   if (result.coverage) {
     const bytesStr = formatBytes(result.coverage.bytesScanned);
     const skipDetails = formatSkipReasons(result.coverage.skippedReasons, locale);
-    const cov = chalk.dim(`${m.coverage}: ${result.coverage.filesScanned} ${m.filesLabel} (${bytesStr}, ${result.coverage.filesSkipped} ${m.skipped}${skipDetails}) in ${result.coverage.durationMs}ms`);
-    lines.push(`${chalk.cyan("│")} ${padAnsi(cov, inner - 2)} ${chalk.cyan("│")}`);
+    lines.push(
+      chalk.dim(`${m.coverage}: ${result.coverage.filesScanned} ${m.filesLabel} (${bytesStr}, ${result.coverage.filesSkipped} ${m.skipped}${skipDetails}) · ${result.coverage.durationMs} ms`),
+    );
   }
 
-  lines.push(`${chalk.cyan("╰")}${chalk.cyan("─".repeat(inner))}${chalk.cyan("╯")}`, "");
+  lines.push("");
   return lines.join("\n");
 }
 
