@@ -8,6 +8,7 @@ import { createUnifiedDiff } from "../src/fixes.js";
 import { detectCircularDependencies, detectWorkspaces, parsePnpmWorkspaceYaml } from "../src/detectors/workspaces.js";
 import { generateHtmlReport } from "../src/output/html.js";
 import { generateSarifReport } from "../src/output/sarif.js";
+import { TOOL_VERSION } from "../src/core/version.js";
 import { makeFixture, removeFixture } from "./helpers/fixtures.js";
 
 const execFileAsync = promisify(execFile);
@@ -108,7 +109,7 @@ describe("v0.8.0 Hardening & Bugfixes", () => {
       const sarif = JSON.parse(generateSarifReport(res)) as {
         runs: Array<{ tool: { driver: { version: string } }; results: Array<{ partialFingerprints?: Record<string, string> }> }>;
       };
-      expect(sarif.runs[0]?.tool.driver.version).toBe("0.8.0");
+      expect(sarif.runs[0]?.tool.driver.version).toBe(TOOL_VERSION);
       for (const item of sarif.runs[0]?.results ?? []) {
         expect(item.partialFingerprints?.repodoctorFingerprint).toBeDefined();
       }
