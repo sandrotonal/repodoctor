@@ -1,6 +1,6 @@
 {
   "name": "@gucluyumhe/repodoctor",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Diagnose your project health, secret leaks, supply-chain CVEs, monorepo drift, and misconfigurations before you waste time debugging.",
   "type": "module",
   "license": "MIT",

@@ -1,5 +1,5 @@
 name: "RepoDoctor Health & Security Scan"
-description: "Run local-first repository health, secret leak, monorepo, config, and supply-chain diagnostics with optional OSV.dev CVE auditing and SARIF output."
+description: "Scan repos for secret leaks, OSV.dev CVEs, config drift & monorepo issues with SARIF, HTML & Markdown reports."
 author: "Ömer Özbay (https://gucluyumhe.dev/)"
 branding:
   icon: "shield"
