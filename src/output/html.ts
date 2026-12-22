@@ -823,7 +823,7 @@ export function generateHtmlReport(result: ScanResult, locale?: SupportedLocale)
     </main>
 
     <footer class="report-footer">
-      <a href="https://gucluyumhe.dev/projects/repodoctor" target="_blank" rel="noopener noreferrer">RepoDoctor v${escapeHtml(TOOL_VERSION)}</a>
+      <a href="https://gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics" target="_blank" rel="noopener noreferrer">RepoDoctor v${escapeHtml(TOOL_VERSION)}</a>
       <span>${escapeHtml(m.html.footerTagline)}</span>
     </footer>
   </div>

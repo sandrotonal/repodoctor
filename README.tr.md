@@ -96,7 +96,7 @@ Dil seçimi öncelik sırası:
 
 ## Proje Bağlantıları
 
-- Proje Vitrini: [gucluyumhe.dev/projects/repodoctor](https://gucluyumhe.dev/projects/repodoctor)
+- Teknik Yazı & İnceleme: [gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics](https://gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics)
 - Yazar & Blog: [gucluyumhe.dev](https://gucluyumhe.dev/)
 
 ## Lisans

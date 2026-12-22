@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "author": "Ömer Özbay (https://gucluyumhe.dev/)",
-  "homepage": "https://gucluyumhe.dev/projects/repodoctor",
+  "homepage": "https://gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics",
   "main": "./dist/lib.js",
   "types": "./dist/lib.d.ts",
   "exports": {

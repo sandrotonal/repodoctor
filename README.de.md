@@ -92,7 +92,7 @@ Reihenfolge der Spracherkennung:
 
 ## Projektlinks
 
-- Projektseite: [gucluyumhe.dev/projects/repodoctor](https://gucluyumhe.dev/projects/repodoctor)
+- Artikel & Deep Dive: [gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics](https://gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics)
 - Autor & Blog: [gucluyumhe.dev](https://gucluyumhe.dev/)
 
 ## Lizenz

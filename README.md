@@ -358,7 +358,7 @@ if (shouldFailScan(result.diagnostics, { failOn: "warning" })) {
 
 ## Project Links
 
-- Showcase: [gucluyumhe.dev/projects/repodoctor](https://gucluyumhe.dev/projects/repodoctor)
+- Article & Deep Dive: [gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics](https://gucluyumhe.dev/blog/repodoctor-nodejs-repository-health-check-security-diagnostics)
 - Author & Engineering Blog: [gucluyumhe.dev](https://gucluyumhe.dev/)
 
 ## License
