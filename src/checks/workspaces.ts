@@ -26,5 +26,18 @@ export function checkWorkspaces(scan: WorkspaceScanResult): Diagnostic[] {
     });
   }
 
+  for (const cycle of scan.circularDependencies) {
+    const chain = cycle.join(" -> ");
+    diagnostics.push({
+      id: `monorepo.circular-dependency:${cycle[0] ?? "cycle"}`,
+      severity: "warning",
+      title: "Circular internal workspace dependency detected",
+      message: `Dependency cycle: ${chain}`,
+      recommendation: "Extract shared code into a dedicated lower-level workspace package to break the cycle.",
+      category: "reliability",
+      confidence: "high",
+    });
+  }
+
   return diagnostics;
 }

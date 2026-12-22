@@ -1,4 +1,7 @@
 import type { Diagnostic, ScanResult, Severity } from "../core/types.js";
+import { categoryOf } from "../core/categories.js";
+import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
+import { TOOL_VERSION } from "../core/version.js";
 
 function escapeHtml(str: string): string {
   return str
@@ -35,23 +38,9 @@ function severityBg(severity: Severity): string {
   }
 }
 
-function categoryOf(id: string): string {
-  if (id.startsWith("secret") || id.startsWith("security")) return "Security";
-  if (id.startsWith("packages.")) return "Packages";
-  if (id.startsWith("ci.")) return "CI/CD";
-  if (id.startsWith("framework")) return "Frameworks";
-  if (id.startsWith("monorepo")) return "Monorepo";
-  if (id.startsWith("typescript")) return "TypeScript";
-  if (id.startsWith("docker")) return "Docker";
-  if (id.startsWith("node")) return "Node.js";
-  if (id.startsWith("package-") || id.startsWith("dependencies")) return "Dependencies";
-  if (id.startsWith("env")) return "Environment";
-  if (id.startsWith("git")) return "Git";
-  if (id.startsWith("port")) return "Ports";
-  return "Project";
-}
-
-export function generateHtmlReport(result: ScanResult): string {
+export function generateHtmlReport(result: ScanResult, locale?: SupportedLocale): string {
+  const effectiveLocale = locale ?? result.locale ?? resolveLocale();
+  const m = getMessages(effectiveLocale);
   const counts = { critical: 0, warning: 0, info: 0, success: 0 };
   for (const d of result.diagnostics) {
     counts[d.severity] += 1;
@@ -78,8 +67,10 @@ export function generateHtmlReport(result: ScanResult): string {
 
   const categoryCards = Array.from(categories.entries())
     .map(([cat, diags]) => {
+      const catLabel = m.categories[cat as keyof typeof m.categories] ?? cat;
       const rows = diags
-        .map((d) => {
+        .map((rawDiag) => {
+          const d = translateDiagnostic(rawDiag, effectiveLocale);
           const color = severityColor(d.severity);
           const bg = severityBg(d.severity);
           return `
@@ -93,7 +84,7 @@ export function generateHtmlReport(result: ScanResult): string {
             ${d.message ? `<div class="diag-message">${escapeHtml(d.message)}</div>` : ""}
             ${
               d.recommendation
-                ? `<div class="diag-recommendation"><strong>Fix:</strong> ${escapeHtml(d.recommendation)}</div>`
+                ? `<div class="diag-recommendation"><strong>${escapeHtml(m.fixLabel)}:</strong> ${escapeHtml(d.recommendation)}</div>`
                 : ""
             }
           </div>
@@ -103,7 +94,7 @@ export function generateHtmlReport(result: ScanResult): string {
 
       return `
       <div class="category-card">
-        <h2 class="category-title">${escapeHtml(cat)}</h2>
+        <h2 class="category-title">${escapeHtml(catLabel)}</h2>
         <div class="diag-list">
           ${rows}
         </div>
@@ -113,11 +104,11 @@ export function generateHtmlReport(result: ScanResult): string {
     .join("");
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${effectiveLocale}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RepoDoctor Diagnostic Report - ${escapeHtml(result.root)}</title>
+  <title>${escapeHtml(m.html.reportTitle)} - ${escapeHtml(result.root)}</title>
   <style>
     :root {
       --bg: #0b0f19;
@@ -305,12 +296,12 @@ export function generateHtmlReport(result: ScanResult): string {
   <div class="container">
     <header class="header">
       <div class="header-left">
-        <h1>RepoDoctor Diagnostic Report</h1>
-        <p>Target: <code>${escapeHtml(result.packageJson.content?.name ? `${result.packageJson.content.name} (${result.root})` : result.root)}</code></p>
+        <h1>${escapeHtml(m.html.reportTitle)}</h1>
+        <p>${escapeHtml(m.html.target)}: <code>${escapeHtml(result.packageJson.content?.name ? `${result.packageJson.content.name} (${result.root})` : result.root)}</code></p>
         ${
           result.coverage
             ? `<p style="margin-top: 0.5rem; font-size: 0.85rem; color: var(--text-dim);">
-                Coverage: <strong>${result.coverage.filesScanned}</strong> files scanned (${result.coverage.bytesScanned ? `${(result.coverage.bytesScanned / 1024).toFixed(1)} KB, ` : ""}${result.coverage.filesSkipped} skipped${result.coverage.skippedReasons ? ` - ${result.coverage.skippedReasons.ignored} ignored, ${result.coverage.skippedReasons.binary} binary, ${result.coverage.skippedReasons.tooLarge} too large` : ""}) in <strong>${result.coverage.durationMs}ms</strong>
+                ${escapeHtml(m.coverage)}: <strong>${result.coverage.filesScanned}</strong> ${escapeHtml(m.filesScanned)} (${result.coverage.bytesScanned ? `${(result.coverage.bytesScanned / 1024).toFixed(1)} KB, ` : ""}${result.coverage.filesSkipped} ${escapeHtml(m.skipped)}${result.coverage.skippedReasons ? ` - ${result.coverage.skippedReasons.ignored} ${escapeHtml(m.skipReasons.ignored)}, ${result.coverage.skippedReasons.binary} ${escapeHtml(m.skipReasons.binary)}, ${result.coverage.skippedReasons.tooLarge} ${escapeHtml(m.skipReasons.tooLarge)}` : ""}) &bull; <strong>${result.coverage.durationMs}ms</strong>
               </p>`
             : ""
         }
@@ -318,26 +309,26 @@ export function generateHtmlReport(result: ScanResult): string {
       <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
         <div class="health-gauge">
           <div class="health-score">${result.health.score}</div>
-          <div class="health-grade">${escapeHtml(result.health.grade)}</div>
-          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">OVERALL</div>
+          <div class="health-grade">${escapeHtml(m.grades[result.health.grade])}</div>
+          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">${escapeHtml(m.overall)}</div>
         </div>
         <div class="health-gauge">
           <div class="health-score" style="color: ${gradeColors[result.health.securityGrade ?? result.health.grade] ?? "#10b981"};">
             ${result.health.securityScore ?? result.health.score}
           </div>
           <div class="health-grade" style="color: ${gradeColors[result.health.securityGrade ?? result.health.grade] ?? "#10b981"};">
-            ${escapeHtml(result.health.securityGrade ?? result.health.grade)}
+            ${escapeHtml(m.grades[result.health.securityGrade ?? result.health.grade])}
           </div>
-          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">SECURITY</div>
+          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">${escapeHtml(m.security.toUpperCase())}</div>
         </div>
         <div class="health-gauge">
           <div class="health-score" style="color: ${gradeColors[result.health.reliabilityGrade ?? result.health.grade] ?? "#10b981"};">
             ${result.health.reliabilityScore ?? result.health.score}
           </div>
           <div class="health-grade" style="color: ${gradeColors[result.health.reliabilityGrade ?? result.health.grade] ?? "#10b981"};">
-            ${escapeHtml(result.health.reliabilityGrade ?? result.health.grade)}
+            ${escapeHtml(m.grades[result.health.reliabilityGrade ?? result.health.grade])}
           </div>
-          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">RELIABILITY</div>
+          <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 0.2rem;">${escapeHtml(m.reliability.toUpperCase())}</div>
         </div>
       </div>
     </header>
@@ -345,28 +336,28 @@ export function generateHtmlReport(result: ScanResult): string {
     <div class="stats-bar">
       <div class="stat-card">
         <div class="stat-number" style="color: #ef4444;">${counts.critical}</div>
-        <div class="stat-label">Critical</div>
+        <div class="stat-label">${escapeHtml(m.critical)}</div>
       </div>
       <div class="stat-card">
         <div class="stat-number" style="color: #f59e0b;">${counts.warning}</div>
-        <div class="stat-label">Warnings</div>
+        <div class="stat-label">${escapeHtml(m.warnings)}</div>
       </div>
       <div class="stat-card">
         <div class="stat-number" style="color: #3b82f6;">${counts.info}</div>
-        <div class="stat-label">Info</div>
+        <div class="stat-label">${escapeHtml(m.info)}</div>
       </div>
       <div class="stat-card">
         <div class="stat-number" style="color: #10b981;">${counts.success}</div>
-        <div class="stat-label">Passed</div>
+        <div class="stat-label">${escapeHtml(m.passed)}</div>
       </div>
     </div>
 
     <div class="filter-bar">
-      <button class="filter-btn active" onclick="filterDiags('all')">All (${result.diagnostics.length})</button>
-      <button class="filter-btn" onclick="filterDiags('critical')">Critical (${counts.critical})</button>
-      <button class="filter-btn" onclick="filterDiags('warning')">Warnings (${counts.warning})</button>
-      <button class="filter-btn" onclick="filterDiags('info')">Info (${counts.info})</button>
-      <button class="filter-btn" onclick="filterDiags('success')">Passed (${counts.success})</button>
+      <button class="filter-btn active" type="button" data-filter="all" onclick="filterDiags('all', this)">${escapeHtml(m.all)} (${result.diagnostics.length})</button>
+      <button class="filter-btn" type="button" data-filter="critical" onclick="filterDiags('critical', this)">${escapeHtml(m.critical.charAt(0).toUpperCase() + m.critical.slice(1))} (${counts.critical})</button>
+      <button class="filter-btn" type="button" data-filter="warning" onclick="filterDiags('warning', this)">${escapeHtml(m.warnings)} (${counts.warning})</button>
+      <button class="filter-btn" type="button" data-filter="info" onclick="filterDiags('info', this)">${escapeHtml(m.info)} (${counts.info})</button>
+      <button class="filter-btn" type="button" data-filter="success" onclick="filterDiags('success', this)">${escapeHtml(m.passed)} (${counts.success})</button>
     </div>
 
     <main id="category-container">
@@ -374,14 +365,14 @@ export function generateHtmlReport(result: ScanResult): string {
     </main>
 
     <footer class="footer">
-      Generated by <a href="https://gucluyumhe.dev/" target="_blank">RepoDoctor</a> &bull; Fast, local-first repository health & security diagnostics.
+      <a href="https://gucluyumhe.dev/projects/repodoctor" target="_blank" rel="noopener noreferrer">RepoDoctor v${escapeHtml(TOOL_VERSION)}</a> &bull; ${escapeHtml(m.html.footerTagline)}
     </footer>
   </div>
 
   <script>
-    function filterDiags(severity) {
-      document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
-      event.target.classList.add('active');
+    function filterDiags(severity, btn) {
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
 
       const items = document.querySelectorAll('.diag-item');
       items.forEach(item => {

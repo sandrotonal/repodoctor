@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { Diagnostic, HealthScore, PackageJsonResult, PackageManagerDetection, ProjectFacts, ScanCoverage, ScanResult } from "./types.js";
+import type { Diagnostic, PackageJsonResult, PackageManagerDetection, ProjectFacts, ScanCoverage, ScanResult } from "./types.js";
 import type { NpmLockResult } from "../detectors/lock-file.js";
 import type { EnvState } from "../detectors/env.js";
 import type { GitState } from "../detectors/git.js";
@@ -11,6 +11,8 @@ import type { FrameworkScanResult } from "../detectors/frameworks.js";
 import type { WorkspaceScanResult } from "../detectors/workspaces.js";
 import type { PackageSupplyChainResult } from "../detectors/packages.js";
 import type { CiScanResult } from "../detectors/ci.js";
+import type { OnlineAuditOptions, OnlineAuditResult } from "../detectors/online-audit.js";
+import type { GitSecretScanResult } from "../detectors/git-secrets.js";
 import { detectPackageManager } from "../detectors/package-manager.js";
 import { readPackageJson } from "../detectors/package-json.js";
 import { detectProjectFiles, directoryExists } from "../detectors/project.js";
@@ -18,13 +20,15 @@ import { readNpmLock } from "../detectors/lock-file.js";
 import { readEnvState } from "../detectors/env.js";
 import { readGitState } from "../detectors/git.js";
 import { detectPorts } from "../detectors/ports.js";
-import { scanImports } from "../detectors/imports.js";
-import { scanSecrets } from "../detectors/secrets.js";
+import { collectImportsFromText } from "../detectors/imports.js";
+import { scanDangerousScripts, scanSecretsFromText } from "../detectors/secrets.js";
 import { detectConfigs } from "../detectors/configs.js";
 import { detectFrameworks } from "../detectors/frameworks.js";
 import { detectWorkspaces } from "../detectors/workspaces.js";
 import { checkPackageSupplyChain } from "../detectors/packages.js";
 import { detectCiWorkflows } from "../detectors/ci.js";
+import { runOnlineSupplyChainAudit } from "../detectors/online-audit.js";
+import { scanGitHistorySecrets, scanGitStagedSecrets } from "../detectors/git-secrets.js";
 import { checkNodeProject } from "../checks/node.js";
 import { checkNodeVersion } from "../checks/node-version.js";
 import { checkPackageJson } from "../checks/package-json.js";
@@ -39,23 +43,50 @@ import { checkFrameworks } from "../checks/frameworks.js";
 import { checkWorkspaces } from "../checks/workspaces.js";
 import { checkPackages } from "../checks/packages.js";
 import { checkCi } from "../checks/ci.js";
+import { checkOnlineAudit } from "../checks/online-audit.js";
 import { computeHealthScore } from "./score.js";
 import type { IgnoreConfig } from "./ignore.js";
-import { isDiagnosticIgnored, loadIgnoreConfig } from "./ignore.js";
+import { isDiagnosticIgnored, loadIgnoreConfig, parseIgnoreContent } from "./ignore.js";
 import type { BaselineData } from "./baseline.js";
 import { filterBaselineDiagnostics, generateFingerprint } from "./baseline.js";
+import { applyRuleOverrides, loadRepoDoctorConfig, type RepoDoctorConfig } from "./config.js";
+import { walkAndReadFiles } from "./file-walker.js";
+import { resolveLocale, type SupportedLocale } from "./i18n.js";
 
 export interface ScanOptions {
   onProgress?: (label: string) => void;
+  lang?: SupportedLocale;
+  configFile?: string;
   ignoreConfig?: IgnoreConfig;
   ignoreFile?: string;
   baseline?: BaselineData | null;
   newOnly?: boolean;
   maxFiles?: number;
   maxFileSize?: number;
+  includeTests?: boolean;
+  online?: boolean;
+  onlineOptions?: OnlineAuditOptions;
+  staged?: boolean;
+  history?: boolean;
+  historyDepth?: number;
 }
 
-export async function scanProject(root: string, options: ScanOptions = {}): Promise<ScanResult> {
+export interface ExtendedScanResult extends ScanResult {
+  config?: RepoDoctorConfig;
+}
+
+function mergeIgnoreConfigs(base: IgnoreConfig, extraPatterns?: string[]): IgnoreConfig {
+  if (!extraPatterns || extraPatterns.length === 0) {
+    return base;
+  }
+  const extra = parseIgnoreContent(extraPatterns.join("\n"));
+  return {
+    rules: [...base.rules, ...extra.rules],
+    syntaxErrors: [...base.syntaxErrors, ...extra.syntaxErrors],
+  };
+}
+
+export async function scanProject(root: string, options: ScanOptions = {}): Promise<ExtendedScanResult> {
   const startTime = performance.now();
   const absoluteRoot = resolve(root);
   const { onProgress } = options;
@@ -86,31 +117,109 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     };
   }
 
-  const [files, packageManager, packageJson, envState] = await Promise.all([
+  // Load config & ignore early so single-pass walker skips ignored paths before disk reads
+  const [loadedConfig, rawIgnoreConfig, files, packageManager, packageJson, envState] = await Promise.all([
+    loadRepoDoctorConfig(absoluteRoot, options.configFile),
+    options.ignoreConfig
+      ? Promise.resolve(options.ignoreConfig)
+      : loadIgnoreConfig(options.ignoreFile ? resolve(options.ignoreFile) : absoluteRoot),
     track(detectProjectFiles(absoluteRoot), "Detecting project structure", onProgress),
     track(detectPackageManager(absoluteRoot), "Detecting package manager", onProgress),
     track(readPackageJson(absoluteRoot), "Reading package.json", onProgress),
     track(readEnvState(absoluteRoot), "Checking environment variables", onProgress),
   ]);
 
-  const npmLock =
-    packageManager.manager === "npm" ? await track(readNpmLock(absoluteRoot), "Reading npm lock file", onProgress) : null;
-  const git = files.gitRepo ? await track(readGitState(absoluteRoot), "Inspecting git state", onProgress) : null;
-  const ports = await track(detectPorts(absoluteRoot, packageJson.content), "Checking configured ports", onProgress);
-  const imports = await track(scanImports(absoluteRoot), "Scanning source imports", onProgress);
-  const security = await track(
-    scanSecrets(absoluteRoot, packageJson.content, {
-      maxFiles: options.maxFiles,
-      maxFileSize: options.maxFileSize,
-    }),
-    "Scanning for secrets and security risks",
+  const ignoreConfig = mergeIgnoreConfigs(rawIgnoreConfig, loadedConfig.config.ignore);
+  const effectiveMaxFiles = options.maxFiles ?? loadedConfig.config.maxFiles;
+  const effectiveMaxFileSize =
+    options.maxFileSize ??
+    (loadedConfig.config.maxFileSizeKb ? loadedConfig.config.maxFileSizeKb * 1024 : undefined);
+  const effectiveIncludeTests = options.includeTests ?? loadedConfig.config.includeTests ?? false;
+  const effectiveOnline = options.online ?? loadedConfig.config.online ?? false;
+  const effectiveLocale = resolveLocale(options.lang, loadedConfig.config.lang);
+
+  // Single-pass repository traversal for both AST import analysis and secret scanning
+  const imports: ImportScan = {
+    packagesUsed: new Set<string>(),
+    packagesImported: new Set<string>(),
+  };
+  const secretFindings: SecurityScan["secretFindings"] = [];
+  const dangerousScripts = scanDangerousScripts(packageJson.content);
+
+  const walkStats = await track(
+    walkAndReadFiles(
+      absoluteRoot,
+      {
+        maxFiles: effectiveMaxFiles,
+        maxFileSize: effectiveMaxFileSize,
+        includeTests: effectiveIncludeTests,
+        ignoreConfig,
+      },
+      (entry) => {
+        if (entry.isSource) {
+          collectImportsFromText(entry.text, entry.fullPath, imports);
+        }
+        if (entry.isSecretTarget) {
+          secretFindings.push(...scanSecretsFromText(entry.text, entry.relPath, loadedConfig.compiledSecretRules));
+        }
+      },
+    ),
+    "Scanning source imports and secrets",
     onProgress,
   );
-  const configs = await track(detectConfigs(absoluteRoot), "Checking TypeScript and tooling configs", onProgress);
-  const frameworks = await track(detectFrameworks(absoluteRoot, packageJson.content), "Analyzing web frameworks", onProgress);
-  const workspaces = await track(detectWorkspaces(absoluteRoot, packageJson.content), "Scanning monorepo workspaces", onProgress);
+
+  const security: SecurityScan = {
+    secretFindings,
+    dangerousScripts,
+    filesDiscovered: walkStats.filesDiscovered,
+    filesScanned: walkStats.filesScanned,
+    filesSkipped: walkStats.filesSkipped,
+    bytesScanned: walkStats.bytesScanned,
+    peakMemoryMb: walkStats.peakMemoryMb,
+    scanLimitReached: walkStats.scanLimitReached,
+    skippedReasons: walkStats.skippedReasons,
+  };
+
+  const [npmLock, git, ports, configs, frameworks, workspaces, ci] = await Promise.all([
+    packageManager.manager === "npm"
+      ? track(readNpmLock(absoluteRoot), "Reading npm lock file", onProgress)
+      : Promise.resolve(null),
+    files.gitRepo ? track(readGitState(absoluteRoot), "Inspecting git state", onProgress) : Promise.resolve(null),
+    track(detectPorts(absoluteRoot, packageJson.content), "Checking configured ports", onProgress),
+    track(detectConfigs(absoluteRoot), "Checking TypeScript and tooling configs", onProgress),
+    track(detectFrameworks(absoluteRoot, packageJson.content), "Analyzing web frameworks", onProgress),
+    track(detectWorkspaces(absoluteRoot, packageJson.content), "Scanning monorepo workspaces", onProgress),
+    track(detectCiWorkflows(absoluteRoot), "Scanning CI/CD workflows", onProgress),
+  ]);
+
   const packages = checkPackageSupplyChain(packageJson.content);
-  const ci = await track(detectCiWorkflows(absoluteRoot), "Scanning CI/CD workflows", onProgress);
+
+  const [onlineAudit, stagedScan, historyScan] = await Promise.all([
+    effectiveOnline
+      ? track(
+          runOnlineSupplyChainAudit(packageJson.content, options.onlineOptions),
+          "Auditing dependencies online (OSV.dev & npm)",
+          onProgress,
+        )
+      : Promise.resolve(null),
+    options.staged && files.gitRepo
+      ? track(
+          scanGitStagedSecrets(absoluteRoot, loadedConfig.compiledSecretRules),
+          "Scanning staged git changes for secrets",
+          onProgress,
+        )
+      : Promise.resolve(null),
+    options.history && files.gitRepo
+      ? track(
+          scanGitHistorySecrets(absoluteRoot, {
+            maxCommits: options.historyDepth ?? 100,
+            extraRules: loadedConfig.compiledSecretRules,
+          }),
+          "Scanning git history for leaked secrets",
+          onProgress,
+        )
+      : Promise.resolve(null),
+  ]);
 
   onProgress?.("Evaluating diagnostics");
   let diagnostics = await buildDiagnostics({
@@ -129,12 +238,36 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     workspaces,
     packages,
     ci,
+    onlineAudit,
+    stagedScan,
+    historyScan,
   });
 
-  // 1. Apply .repodoctorignore
-  const ignoreConfig =
-    options.ignoreConfig ??
-    (await loadIgnoreConfig(options.ignoreFile ? resolve(options.ignoreFile) : absoluteRoot));
+  if (walkStats.scanLimitReached) {
+    diagnostics.push({
+      id: "scan.limit-reached",
+      severity: "warning",
+      title: "Scan file limit reached",
+      message: `Stopped scanning after reaching the limit (${effectiveMaxFiles ?? 5000} files). ${walkStats.skippedReasons.scanLimit} additional file(s) were skipped.`,
+      recommendation: "Increase --max-files or add exclusions to .repodoctorignore for full coverage.",
+      category: "reliability",
+      confidence: "high",
+    });
+  }
+
+  for (const cfgErr of loadedConfig.errors) {
+    diagnostics.push({
+      id: "config.invalid",
+      severity: "warning",
+      title: "Configuration validation error",
+      message: cfgErr,
+      recommendation: `Review ${loadedConfig.path ?? "repodoctor.config.json"} to fix the configuration issue.`,
+      category: "reliability",
+      confidence: "high",
+    });
+  }
+
+  // 1. Apply .repodoctorignore (and config ignore patterns)
   if (ignoreConfig.rules.length > 0) {
     diagnostics = diagnostics.filter((d) => {
       const filePath = d.location?.file ?? "";
@@ -155,14 +288,17 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     }
   }
 
-  // 2. Assign deterministic fingerprints
+  // 2. Apply rule disable / severity overrides from config
+  diagnostics = applyRuleOverrides(diagnostics, loadedConfig.config.rules);
+
+  // 3. Assign deterministic fingerprints
   for (const d of diagnostics) {
     if (!d.fingerprint) {
       d.fingerprint = generateFingerprint(d);
     }
   }
 
-  // 3. Apply baseline if present
+  // 4. Apply baseline if present
   if (options.baseline) {
     const { newFindings, baselineMatchedCount, staleFindings } = filterBaselineDiagnostics(diagnostics, options.baseline);
     if (options.newOnly) {
@@ -192,21 +328,14 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
   const health = computeHealthScore(diagnostics);
   const durationMs = Math.round(performance.now() - startTime);
   const coverage: ScanCoverage = {
-    filesDiscovered: security.filesDiscovered ?? 0,
-    filesScanned: security.filesScanned ?? 0,
-    filesSkipped: security.filesSkipped ?? 0,
-    bytesScanned: security.bytesScanned ?? 0,
-    peakMemoryMb: security.peakMemoryMb ?? 0,
-    scanLimitReached: !!security.scanLimitReached,
+    filesDiscovered: security.filesDiscovered,
+    filesScanned: security.filesScanned,
+    filesSkipped: security.filesSkipped,
+    bytesScanned: security.bytesScanned,
+    peakMemoryMb: security.peakMemoryMb,
+    scanLimitReached: security.scanLimitReached,
     durationMs,
-    skippedReasons: security.skippedReasons ?? {
-      ignored: 0,
-      binary: 0,
-      tooLarge: 0,
-      permissionDenied: 0,
-      unsupportedExtension: 0,
-      scanLimit: 0,
-    },
+    skippedReasons: security.skippedReasons,
   };
 
   return {
@@ -217,6 +346,8 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     diagnostics,
     health,
     coverage,
+    locale: effectiveLocale,
+    ...(loadedConfig.path ? { config: loadedConfig.config } : {}),
   };
 }
 
@@ -236,6 +367,9 @@ interface BuildContext {
   workspaces: WorkspaceScanResult;
   packages: PackageSupplyChainResult;
   ci: CiScanResult;
+  onlineAudit: OnlineAuditResult | null;
+  stagedScan: GitSecretScanResult | null;
+  historyScan: GitSecretScanResult | null;
 }
 
 async function track<T>(promise: Promise<T>, label: string, onProgress?: (label: string) => void): Promise<T> {
@@ -244,8 +378,79 @@ async function track<T>(promise: Promise<T>, label: string, onProgress?: (label:
   return value;
 }
 
+function gitSecretScanToDiagnostics(scan: GitSecretScanResult | null): Diagnostic[] {
+  if (!scan) return [];
+  const diagnostics: Diagnostic[] = [];
+
+  if (scan.error) {
+    diagnostics.push({
+      id: `git.${scan.mode}-scan-error`,
+      severity: "info",
+      title: `Git ${scan.mode} secret scan unavailable`,
+      message: scan.error,
+      category: "reliability",
+    });
+    return diagnostics;
+  }
+
+  for (const finding of scan.findings) {
+    const scopeLabel = scan.mode === "history" ? `commit ${finding.commitHash}` : "staged changes";
+    diagnostics.push({
+      id: `git.${scan.mode}-secret:${finding.ruleId}:${finding.file}:${finding.line}`,
+      severity: finding.severity,
+      title: `Leaked ${finding.ruleName} in git ${scopeLabel}`,
+      message: `Found in ${finding.file}:${finding.line} (${finding.maskedMatch})`,
+      recommendation:
+        scan.mode === "history"
+          ? "Revoke and rotate this credential immediately, then remove it from git history."
+          : "Remove the secret before committing and store it in an ignored .env file.",
+      category: "security",
+      confidence: finding.confidence,
+      location: {
+        file: finding.file,
+        line: finding.line,
+        column: finding.column,
+      },
+    });
+  }
+
+  if (scan.findings.length === 0) {
+    diagnostics.push({
+      id: `git.${scan.mode}-clean`,
+      severity: "success",
+      title:
+        scan.mode === "history"
+          ? `No leaked secrets found across ${scan.commitsScanned ?? 0} recent git commit(s)`
+          : "No secrets detected in staged git changes",
+      category: "security",
+    });
+  }
+
+  return diagnostics;
+}
+
 async function buildDiagnostics(ctx: BuildContext): Promise<Diagnostic[]> {
-  const { root, files, packageManager, packageJson, npmLock, envState, git, ports, imports, security, configs, frameworks, workspaces, packages, ci } = ctx;
+  const {
+    root,
+    files,
+    packageManager,
+    packageJson,
+    npmLock,
+    envState,
+    git,
+    ports,
+    imports,
+    security,
+    configs,
+    frameworks,
+    workspaces,
+    packages,
+    ci,
+    onlineAudit,
+    stagedScan,
+    historyScan,
+  } = ctx;
+
   const diagnostics: Diagnostic[] = [
     {
       id: "project.directory",
@@ -323,6 +528,9 @@ async function buildDiagnostics(ctx: BuildContext): Promise<Diagnostic[]> {
   diagnostics.push(...checkWorkspaces(workspaces));
   diagnostics.push(...checkPackages(packages));
   diagnostics.push(...checkCi(ci));
+  diagnostics.push(...checkOnlineAudit(onlineAudit));
+  diagnostics.push(...gitSecretScanToDiagnostics(stagedScan));
+  diagnostics.push(...gitSecretScanToDiagnostics(historyScan));
 
   return diagnostics;
 }

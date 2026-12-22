@@ -20,10 +20,10 @@ export type ExitCode = (typeof EXIT_CODES)[keyof typeof EXIT_CODES];
 export type FailOnThreshold = "critical" | "warning" | "info";
 
 export function shouldFailScan(
-  diagnostics: Array<{ severity: "critical" | "warning" | "info" | "success" }>,
+  diagnostics: Array<{ severity: "critical" | "warning" | "info" | "success"; suppressed?: boolean }>,
   options: { ci?: boolean; strict?: boolean; failOn?: FailOnThreshold },
 ): boolean {
-  const activeFindings = diagnostics.filter((d) => d.severity !== "success");
+  const activeFindings = diagnostics.filter((d) => d.severity !== "success" && !d.suppressed);
   if (activeFindings.length === 0) return false;
 
   const rawThreshold = options.failOn?.toLowerCase() as FailOnThreshold | undefined;

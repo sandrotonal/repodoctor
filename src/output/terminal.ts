@@ -1,24 +1,31 @@
 import chalk from "chalk";
 import type { Diagnostic, HealthGrade, ScanResult, Severity } from "../core/types.js";
+import { CATEGORY_ORDER, categoryOf } from "../core/categories.js";
+import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
 import { clamp, gradient, padAnsi, segmentBar, visibleLength, wordWrap } from "./theme.js";
 import { renderLogo } from "./logo.js";
 
 export type ScanStyle = "plain" | "panel";
 
-export function renderScan(result: ScanResult, style: ScanStyle = "plain"): void {
-  process.stdout.write(`${formatScan(result, style)}\n`);
+export function renderScan(result: ScanResult, style: ScanStyle = "plain", locale?: SupportedLocale): void {
+  process.stdout.write(`${formatScan(result, style, locale)}\n`);
 }
 
-export function formatScan(result: ScanResult, style: ScanStyle): string {
-  return style === "panel" ? formatPanelScan(result) : formatPlainScan(result);
+export function formatScan(result: ScanResult, style: ScanStyle, locale?: SupportedLocale): string {
+  const effectiveLocale = locale ?? result.locale ?? resolveLocale();
+  return style === "panel"
+    ? formatPanelScan(result, effectiveLocale)
+    : formatPlainScan(result, effectiveLocale);
 }
 
 /* ---------------------------------- plain --------------------------------- */
 
-function formatPlainScan(result: ScanResult): string {
-  const lines: string[] = [chalk.cyan("RepoDoctor"), "", "Scanning project...", ""];
+function formatPlainScan(result: ScanResult, locale: SupportedLocale): string {
+  const m = getMessages(locale);
+  const lines: string[] = [chalk.cyan("RepoDoctor"), "", m.scanning, ""];
 
-  for (const diagnostic of result.diagnostics) {
+  for (const rawDiagnostic of result.diagnostics) {
+    const diagnostic = translateDiagnostic(rawDiagnostic, locale);
     lines.push(renderDiagnostic(diagnostic));
     if (diagnostic.message) {
       lines.push(chalk.dim(`  ${diagnostic.message}`));
@@ -32,19 +39,19 @@ function formatPlainScan(result: ScanResult): string {
   const relScore = result.health.reliabilityScore;
   const dualSummary =
     secScore !== undefined && relScore !== undefined
-      ? ` (Security: ${secScore}/100, Reliability: ${relScore}/100)`
+      ? ` (${m.security}: ${secScore}/100, ${m.reliability}: ${relScore}/100)`
       : "";
-  lines.push("", `Health score: ${renderHealth(result.health.score, result.health.grade)}${dualSummary}`);
+  lines.push("", `${m.healthScore}: ${renderHealth(result.health.score, result.health.grade, locale)}${dualSummary}`);
   if (result.coverage) {
     const bytesStr = formatBytes(result.coverage.bytesScanned);
-    const skipDetails = formatSkipReasons(result.coverage.skippedReasons);
+    const skipDetails = formatSkipReasons(result.coverage.skippedReasons, locale);
     lines.push(
       chalk.dim(
-        `Coverage: ${result.coverage.filesScanned} files scanned (${bytesStr}, ${result.coverage.filesSkipped} skipped${skipDetails}) in ${result.coverage.durationMs}ms`,
+        `${m.coverage}: ${result.coverage.filesScanned} ${m.filesScanned} (${bytesStr}, ${result.coverage.filesSkipped} ${m.skipped}${skipDetails}) in ${result.coverage.durationMs}ms`,
       ),
     );
   }
-  lines.push("Scan completed.");
+  lines.push(m.scanCompleted);
   return lines.join("\n");
 }
 
@@ -55,15 +62,19 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatSkipReasons(reasons?: import("../core/types.js").SkippedReasons): string {
+function formatSkipReasons(
+  reasons?: import("../core/types.js").SkippedReasons,
+  locale: SupportedLocale = "en",
+): string {
   if (!reasons) return "";
+  const labels = getMessages(locale).skipReasons;
   const parts: string[] = [];
-  if (reasons.ignored) parts.push(`${reasons.ignored} ignored`);
-  if (reasons.binary) parts.push(`${reasons.binary} binary`);
-  if (reasons.tooLarge) parts.push(`${reasons.tooLarge} too large`);
-  if (reasons.unsupportedExtension) parts.push(`${reasons.unsupportedExtension} unsupported`);
-  if (reasons.permissionDenied) parts.push(`${reasons.permissionDenied} permission denied`);
-  if (reasons.scanLimit) parts.push(`${reasons.scanLimit} scan limit`);
+  if (reasons.ignored) parts.push(`${reasons.ignored} ${labels.ignored}`);
+  if (reasons.binary) parts.push(`${reasons.binary} ${labels.binary}`);
+  if (reasons.tooLarge) parts.push(`${reasons.tooLarge} ${labels.tooLarge}`);
+  if (reasons.unsupportedExtension) parts.push(`${reasons.unsupportedExtension} ${labels.unsupportedExtension}`);
+  if (reasons.permissionDenied) parts.push(`${reasons.permissionDenied} ${labels.permissionDenied}`);
+  if (reasons.scanLimit) parts.push(`${reasons.scanLimit} ${labels.scanLimit}`);
   return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
 }
 
@@ -104,24 +115,6 @@ const SEVERITY_LABELS: Record<Severity, string> = {
 
 const SEVERITY_ORDER: Record<Severity, number> = { success: 0, info: 1, warning: 2, critical: 3 };
 
-const CATEGORY_ORDER = ["Project", "Security", "Packages", "CI/CD", "Frameworks", "Monorepo", "Dependencies", "TypeScript", "Node.js", "Environment", "Git", "Docker", "Ports"];
-
-function categoryOf(id: string): string {
-  if (id.startsWith("secret") || id.startsWith("security")) return "Security";
-  if (id.startsWith("packages.")) return "Packages";
-  if (id.startsWith("ci.")) return "CI/CD";
-  if (id.startsWith("framework")) return "Frameworks";
-  if (id.startsWith("monorepo")) return "Monorepo";
-  if (id.startsWith("typescript")) return "TypeScript";
-  if (id.startsWith("docker")) return "Docker";
-  if (id.startsWith("node")) return "Node.js";
-  if (id.startsWith("package-") || id.startsWith("dependencies")) return "Dependencies";
-  if (id.startsWith("env")) return "Environment";
-  if (id.startsWith("git")) return "Git";
-  if (id.startsWith("port")) return "Ports";
-  return "Project";
-}
-
 function groupDiagnostics(diagnostics: Diagnostic[]): Array<[string, Diagnostic[]]> {
   const map = new Map<string, Diagnostic[]>();
   for (const diagnostic of diagnostics) {
@@ -146,16 +139,18 @@ function worstSeverity(diagnostics: Diagnostic[]): Severity {
   return worst;
 }
 
-function formatPanelScan(result: ScanResult): string {
+function formatPanelScan(result: ScanResult, locale: SupportedLocale): string {
+  const m = getMessages(locale);
   const columns = process.stdout.columns ?? 82;
   const inner = clamp(columns - 4, 46, 100);
   const lines: string[] = [renderHeader(inner)];
 
   for (const [category, diagnostics] of groupDiagnostics(result.diagnostics)) {
-    lines.push(renderCategoryPanel(category, diagnostics, inner));
+    const label = m.categories[category as keyof typeof m.categories] ?? category;
+    lines.push(renderCategoryPanel(label, diagnostics, inner, locale));
   }
 
-  lines.push(renderHealthPanel(result, inner), chalk.dim("Scan completed."));
+  lines.push(renderHealthPanel(result, inner, locale), chalk.dim(m.scanCompleted));
   return lines.join("\n");
 }
 
@@ -168,14 +163,20 @@ function renderHeader(inner: number): string {
   ].join("\n");
 }
 
-function renderCategoryPanel(category: string, diagnostics: Diagnostic[], inner: number): string {
+function renderCategoryPanel(
+  category: string,
+  diagnostics: Diagnostic[],
+  inner: number,
+  locale: SupportedLocale,
+): string {
   const worst = worstSeverity(diagnostics);
   const color = SEVERITY_COLORS[worst];
 
   const dashes = Math.max(2, inner - 3 - visibleLength(category));
 
   const body: string[] = [];
-  for (const diagnostic of diagnostics) {
+  for (const rawDiagnostic of diagnostics) {
+    const diagnostic = translateDiagnostic(rawDiagnostic, locale);
     const label = SEVERITY_LABELS[diagnostic.severity];
     const itemColor = SEVERITY_COLORS[diagnostic.severity];
     const head = `${itemColor(label)} ${sanitizeAnsi(diagnostic.title)}`;
@@ -198,11 +199,12 @@ function renderCategoryPanel(category: string, diagnostics: Diagnostic[], inner:
   ].join("\n");
 }
 
-function renderHealthPanel(result: ScanResult, inner: number): string {
+function renderHealthPanel(result: ScanResult, inner: number, locale: SupportedLocale): string {
+  const m = getMessages(locale);
   const gradeColor = healthColor(result.health.grade);
   const barWidth = Math.max(8, inner - 24);
   const bar = segmentBar(result.health.score / 100, barWidth);
-  const title = gradeColor(`Health ${result.health.score}/100 ${result.health.grade.toUpperCase()}`);
+  const title = gradeColor(`${m.health} ${result.health.score}/100 ${m.grades[result.health.grade]}`);
   const dashes = Math.max(2, inner - 3 - visibleLength(title));
 
   const counts = { critical: 0, warning: 0, info: 0 };
@@ -211,7 +213,7 @@ function renderHealthPanel(result: ScanResult, inner: number): string {
       counts[diagnostic.severity as keyof typeof counts] += 1;
     }
   }
-  const summary = `${counts.critical} critical ${chalk.dim("·")} ${counts.warning} warning ${chalk.dim("·")} ${counts.info} info`;
+  const summary = `${counts.critical} ${m.critical} ${chalk.dim("·")} ${counts.warning} ${m.warning} ${chalk.dim("·")} ${counts.info} ${m.info.toLowerCase()}`;
 
   const lines = [
     `${chalk.cyan("╭")}${chalk.cyan("─")} ${title} ${chalk.cyan("─".repeat(dashes))}${chalk.cyan("╮")}`,
@@ -224,14 +226,14 @@ function renderHealthPanel(result: ScanResult, inner: number): string {
   if (secScore !== undefined && relScore !== undefined) {
     const secColor = healthColor(result.health.securityGrade ?? result.health.grade);
     const relColor = healthColor(result.health.reliabilityGrade ?? result.health.grade);
-    const dualSummary = `Security: ${secColor(`${secScore}/100`)} ${chalk.dim("·")} Reliability: ${relColor(`${relScore}/100`)}`;
+    const dualSummary = `${m.security}: ${secColor(`${secScore}/100`)} ${chalk.dim("·")} ${m.reliability}: ${relColor(`${relScore}/100`)}`;
     lines.push(`${chalk.cyan("│")} ${padAnsi(dualSummary, inner - 2)} ${chalk.cyan("│")}`);
   }
 
   if (result.coverage) {
     const bytesStr = formatBytes(result.coverage.bytesScanned);
-    const skipDetails = formatSkipReasons(result.coverage.skippedReasons);
-    const cov = chalk.dim(`Coverage: ${result.coverage.filesScanned} files (${bytesStr}, ${result.coverage.filesSkipped} skipped${skipDetails}) in ${result.coverage.durationMs}ms`);
+    const skipDetails = formatSkipReasons(result.coverage.skippedReasons, locale);
+    const cov = chalk.dim(`${m.coverage}: ${result.coverage.filesScanned} ${m.filesLabel} (${bytesStr}, ${result.coverage.filesSkipped} ${m.skipped}${skipDetails}) in ${result.coverage.durationMs}ms`);
     lines.push(`${chalk.cyan("│")} ${padAnsi(cov, inner - 2)} ${chalk.cyan("│")}`);
   }
 
@@ -255,6 +257,6 @@ function healthColor(grade?: HealthGrade): (text: string) => string {
   }
 }
 
-function renderHealth(score: number, grade: HealthGrade): string {
-  return healthColor(grade)(`${score}/100 (${grade.toUpperCase()})`);
+function renderHealth(score: number, grade: HealthGrade, locale: SupportedLocale = "en"): string {
+  return healthColor(grade)(`${score}/100 (${getMessages(locale).grades[grade]})`);
 }

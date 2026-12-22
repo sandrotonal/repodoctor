@@ -1,4 +1,5 @@
 import type { Diagnostic, ScanResult, Severity } from "../core/types.js";
+import { TOOL_VERSION } from "../core/version.js";
 
 interface SarifRule {
   id: string;
@@ -14,10 +15,11 @@ interface SarifResult {
   ruleId: string;
   level: "error" | "warning" | "note" | "none";
   message: { text: string };
+  partialFingerprints?: Record<string, string>;
   locations?: Array<{
     physicalLocation: {
       artifactLocation: { uri: string };
-      region?: { startLine: number };
+      region?: { startLine: number; startColumn?: number };
     };
   }>;
 }
@@ -51,7 +53,7 @@ function severityToSarifLevel(severity: Severity): "error" | "warning" | "note" 
   }
 }
 
-export function generateSarifReport(scanResult: ScanResult, version: string = "0.3.0"): string {
+export function generateSarifReport(scanResult: ScanResult, version: string = TOOL_VERSION): string {
   const rulesMap = new Map<string, SarifRule>();
   const results: SarifResult[] = [];
 
@@ -91,6 +93,7 @@ export function generateSarifReport(scanResult: ScanResult, version: string = "0
       ruleId: ruleBaseId,
       level: severityToSarifLevel(diag.severity),
       message: { text: messageText },
+      ...(diag.fingerprint ? { partialFingerprints: { repodoctorFingerprint: diag.fingerprint } } : {}),
     };
 
     // GitHub Code Scanning requires at least one location per result.

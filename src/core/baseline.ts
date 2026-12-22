@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import type { Diagnostic } from "./types.js";
+import { TOOL_VERSION } from "./version.js";
 
 export interface BaselineEntry {
   id: string;
@@ -41,7 +42,7 @@ export async function loadBaseline(filePath: string): Promise<BaselineData | nul
     if (parsed && Array.isArray(parsed.findings)) {
       return {
         schemaVersion: parsed.schemaVersion ?? 1,
-        toolVersion: parsed.toolVersion ?? parsed.version ?? "0.6.0",
+        toolVersion: parsed.toolVersion ?? parsed.version ?? TOOL_VERSION,
         root: parsed.root ?? ".",
         createdAt: parsed.createdAt ?? parsed.generatedAt ?? new Date().toISOString(),
         findings: parsed.findings,
@@ -80,7 +81,7 @@ export async function saveBaseline(
 
   const data: BaselineData = {
     schemaVersion: 1,
-    toolVersion: options.toolVersion ?? "0.6.0",
+    toolVersion: options.toolVersion ?? TOOL_VERSION,
     root: options.root ?? ".",
     createdAt: new Date().toISOString(),
     findings,

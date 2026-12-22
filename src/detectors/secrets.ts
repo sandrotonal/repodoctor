@@ -24,9 +24,18 @@ export interface DangerousScriptFinding {
   severity: "critical" | "warning";
 }
 
+export interface CustomSecretRule {
+  id: string;
+  name: string;
+  pattern: RegExp;
+  severity: "critical" | "warning";
+}
+
 export interface SecurityScanOptions {
   maxFiles?: number;
   maxFileSize?: number;
+  includeTests?: boolean;
+  extraRules?: CustomSecretRule[];
 }
 
 export interface SecurityScan {
@@ -444,32 +453,82 @@ async function walkSourceFiles(root: string, maxFiles: number): Promise<WalkResu
   return { files: results, filesDiscovered, filesSkipped, scanLimitReached, skippedReasons };
 }
 
+export function scanDangerousScripts(packageJson: PackageJsonData | null): DangerousScriptFinding[] {
+  const dangerousScripts: DangerousScriptFinding[] = [];
+  if (!packageJson?.scripts) {
+    return dangerousScripts;
+  }
+  for (const [scriptName, scriptCommand] of Object.entries(packageJson.scripts)) {
+    if (typeof scriptCommand !== "string") continue;
+    for (const { pattern, reason, severity } of DANGEROUS_SCRIPT_PATTERNS) {
+      if (pattern.test(scriptCommand)) {
+        dangerousScripts.push({
+          scriptName,
+          command: scriptCommand,
+          reason,
+          severity,
+        });
+      }
+    }
+  }
+  return dangerousScripts;
+}
+
+export function scanSecretsFromText(
+  text: string,
+  relPath: string,
+  extraRules: CustomSecretRule[] = [],
+): SecretFinding[] {
+  const findings: SecretFinding[] = [];
+  const rules = extraRules.length > 0 ? [...SECRET_RULES, ...extraRules] : SECRET_RULES;
+  const lines = text.split(/\r?\n/);
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex]!;
+    if (line.trim().length === 0) continue;
+
+    for (const rule of rules) {
+      const flags = rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`;
+      const regex = new RegExp(rule.pattern.source, flags);
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(line)) !== null) {
+        if (match[0].length === 0) {
+          regex.lastIndex += 1;
+          continue;
+        }
+        const matchedSecret = match[1] || match[0];
+        const column = match.index + 1;
+        const evaluation = evaluateConfidence(rule.id, matchedSecret, relPath);
+
+        findings.push({
+          ruleId: rule.id,
+          ruleName: rule.name,
+          file: relPath,
+          line: lineIndex + 1,
+          column,
+          maskedMatch: maskSecret(matchedSecret),
+          severity: rule.severity,
+          confidence: evaluation.confidence,
+          suppressed: evaluation.suppressed,
+          reason: evaluation.reason,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
 export async function scanSecrets(
   root: string,
   packageJson: PackageJsonData | null,
   options: SecurityScanOptions = {},
 ): Promise<SecurityScan> {
   const secretFindings: SecretFinding[] = [];
-  const dangerousScripts: DangerousScriptFinding[] = [];
+  const dangerousScripts = scanDangerousScripts(packageJson);
   const maxFiles = options.maxFiles ?? MAX_FILES;
   const maxFileSize = options.maxFileSize ?? MAX_FILE_BYTES;
-
-  // 1. Scan scripts in package.json
-  if (packageJson?.scripts) {
-    for (const [scriptName, scriptCommand] of Object.entries(packageJson.scripts)) {
-      if (typeof scriptCommand !== "string") continue;
-      for (const { pattern, reason, severity } of DANGEROUS_SCRIPT_PATTERNS) {
-        if (pattern.test(scriptCommand)) {
-          dangerousScripts.push({
-            scriptName,
-            command: scriptCommand,
-            reason,
-            severity,
-          });
-        }
-      }
-    }
-  }
+  const extraRules = options.extraRules ?? [];
 
   // 2. Scan source files
   const walk = await walkSourceFiles(root, maxFiles);
@@ -505,35 +564,7 @@ export async function scanSecrets(
     }
 
     const relPath = path.relative(root, file).replace(/\\/g, "/");
-    const lines = text.split(/\r?\n/);
-
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      const line = lines[lineIndex]!;
-      if (line.trim().length === 0) continue;
-
-      for (const rule of SECRET_RULES) {
-        const regex = new RegExp(rule.pattern.source, "g");
-        let match: RegExpExecArray | null;
-        while ((match = regex.exec(line)) !== null) {
-          const matchedSecret = match[1] || match[0];
-          const column = match.index + 1;
-          const evaluation = evaluateConfidence(rule.id, matchedSecret, relPath);
-
-          secretFindings.push({
-            ruleId: rule.id,
-            ruleName: rule.name,
-            file: relPath,
-            line: lineIndex + 1,
-            column,
-            maskedMatch: maskSecret(matchedSecret),
-            severity: rule.severity,
-            confidence: evaluation.confidence,
-            suppressed: evaluation.suppressed,
-            reason: evaluation.reason,
-          });
-        }
-      }
-    }
+    secretFindings.push(...scanSecretsFromText(text, relPath, extraRules));
   }
 
   const peakMemoryMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;

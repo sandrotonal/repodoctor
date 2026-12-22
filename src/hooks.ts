@@ -10,7 +10,7 @@ export interface HookInstallResult {
 const PRE_COMMIT_SCRIPT = `#!/bin/sh
 # RepoDoctor Pre-commit Hook - Protect against secret leaks & misconfigurations
 echo "[RepoDoctor] Running pre-commit diagnostic checks..."
-npx @gucluyumhe/repodoctor --ci
+npx @gucluyumhe/repodoctor --ci --staged
 STATUS=$?
 if [ $STATUS -ne 0 ]; then
   echo ""

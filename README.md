@@ -6,15 +6,13 @@
   <img src="https://img.shields.io/badge/Monorepo-pnpm%20%7C%20Turbo-F69220.svg?style=for-the-badge&logo=pnpm&logoColor=white" alt="Monorepo">
   <img src="https://img.shields.io/badge/Security-Secret%20Scanner-red.svg?style=for-the-badge&logo=securityscorecard&logoColor=white" alt="Security">
   <img src="https://img.shields.io/badge/SARIF-GitHub%20Code%20Scanning-blue.svg?style=for-the-badge&logo=githubactions&logoColor=white" alt="SARIF">
-  <img src="https://img.shields.io/badge/Test-Vitest%20(179%20passed)-2EA44F?style=for-the-badge&logo=vitest&logoColor=white" alt="Vitest">
-  <img src="https://img.shields.io/badge/Benchmark-Throughput%20Engine-brightgreen?style=for-the-badge&logo=speedtest&logoColor=white" alt="Benchmark">
-  <img src="https://img.shields.io/badge/Exit_Codes-Deterministic%200--4-informational?style=for-the-badge&logo=gnubash&logoColor=white" alt="Exit Codes">
-  <img src="https://img.shields.io/badge/Zero_Leak-Shannon_Entropy-blueviolet?style=for-the-badge&logo=auth0&logoColor=white" alt="Zero Leak">
-  <img src="https://img.shields.io/badge/Baseline-SHA--256-ff69b4?style=for-the-badge&logo=git&logoColor=white" alt="Baseline">
-  <img src="https://img.shields.io/github/license/sandrotonal/repodoctor?style=for-the-badge&logo=opensourceinitiative&color=8A2BE2" alt="License">
+  <img src="https://img.shields.io/badge/Version-0.8.0-0ea5e9?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/License-MIT-8A2BE2?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License">
 </p>
 
 # RepoDoctor
+
+**English** · [Türkçe](README.tr.md) · [Deutsch](README.de.md)
 
 > **Local-first repository health, security, framework, and monorepo diagnostic engine.**  
 > Diagnose why your project fails to install, build, or deploy — and catch leaked secrets before you push.
@@ -23,7 +21,51 @@ RepoDoctor inspects your codebase locally in milliseconds. Your code **never lea
 
 ---
 
-## What's New in v0.6.0 (Enterprise Hardening)
+## Screenshots
+
+### Interactive HTML Dashboard (English & Türkçe)
+
+![RepoDoctor HTML Dashboard (English)](assets/html-dashboard-en.png)
+
+![RepoDoctor HTML Dashboard (Türkçe)](assets/html-dashboard-tr.png)
+
+### Terminal Panel UI & Localized Guide (`--style panel` / `guide --lang tr`)
+
+![RepoDoctor Terminal Panel UI](assets/terminal-panel.png)
+
+![RepoDoctor Turkish Guide](assets/guide-tr.png)
+
+---
+
+## Multi-Language Support (`--lang en|tr|de`)
+
+RepoDoctor supports **English (`en`)**, **Turkish (`tr`)**, and **German (`de`)** across terminal output, HTML reports, Markdown reports, benchmark metrics, and the built-in `guide` command:
+
+```bash
+repodoctor --lang tr               # Turkish scan output
+repodoctor --lang de               # German scan output
+repodoctor --lang tr --html r.html # Turkish interactive HTML dashboard
+repodoctor guide --lang tr         # Full command/flag/exit-code guide in Turkish
+```
+
+Locale resolution order: `--lang` flag → `repodoctor.config.json` (`"lang"`) → `REPODOCTOR_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` → default `en`.
+
+---
+
+## What's New in v0.8.0
+
+- **Single-Pass Bounded-Memory File Walker**: Unified repository traversal reads each eligible file once for both AST import analysis and secret scanning, applies global `.repodoctorignore` rules before disk reads, skips symlinks safely, and emits a visible `scan.limit-reached` warning when `--max-files` is hit.
+- **Configuration & Rule Engine (`repodoctor.config.json`)**: Strictly validated project config supporting `maxFiles`, `maxFileSizeKb`, `includeTests`, `online`, `failOn`, `ignore`, rule overrides (`"off" | "info" | "warning" | "critical"`), and custom secret regex rules (`repodoctor init-config`).
+- **Live Supply-Chain & CVE Auditing (`--online` / `--offline`)**: Privacy-preserving checks against **OSV.dev** and the **npm registry** for real CVEs, live deprecation notices, and stale packages with disk caching, strict timeouts, and honest failure reporting (never treats network failures as clean). Only package names and semver versions are transmitted.
+- **Git Staged & Commit History Secret Scanning (`--staged` / `--history`)**: Scans staged changes instantaneously in pre-commit hooks (`init-hook` now runs `--ci --staged`) and inspects recent commit history (`--history --history-depth 100`) to catch deleted leaked credentials.
+- **Real Monorepo Workspace Globs & Cycle Detection**: Parses real `pnpm-workspace.yaml`, `lerna.json`, and `package.json` `workspaces` globs (including negation patterns) and detects circular internal workspace dependencies.
+- **Programmatic TypeScript/Node.js SDK**: Published ESM library export (`import { scanProject, applyFixes, ... } from "@gucluyumhe/repodoctor"`) with generated `.d.ts` declarations.
+- **Composite GitHub Action (`action.yml`)**: Plug-and-play CI integration with optional OSV.dev auditing, history scanning, SARIF uploads, and Markdown step summaries.
+- **Core Hardening & Accuracy Fixes**: Proper LCS-based unified diffs for `--fix --dry-run`, `suppressed` diagnostic filtering in `shouldFailScan()`, strict numeric validation on CLI limit flags, single-source version synchronization, shared category grouping, SARIF `partialFingerprints`, and opt-in `--include-tests`.
+
+---
+
+## What's New in v0.6.0 / v0.7.0 (Enterprise Hardening)
 
 - **Large Repo Benchmark Engine**: Measure scanning performance, memory footprint, throughput (files/sec and MB/sec), and detailed skip reasons (`repodoctor benchmark [dir] [--json]`).
 - **Deep Supply-Chain Security**: Flags dangerous lifecycle install scripts (`curl | sh`, `wget | sh`, `powershell -enc`, `base64 -d | sh`), unencrypted HTTP/git dependencies, wildcard/latest versions, and typosquatting attacks against top npm packages using Levenshtein distance metrics.
@@ -106,6 +148,16 @@ repodoctor init-ignore                 # Create a default .repodoctorignore temp
 repodoctor init-ci                     # Generate GitHub Actions CI workflow (auto-detects npm, pnpm, yarn, bun)
 repodoctor init-ci --pin-actions       # Generate CI workflow with immutable action commit SHAs
 repodoctor init-hook                   # Install git pre-commit hook to block secret leaks
+repodoctor --lang tr                    # Output in Turkish (supported: en, tr, de)
+repodoctor --lang de                    # Output in German (supported: en, tr, de)
+repodoctor guide --lang tr              # Quick-reference guide of commands, flags, and exit codes
+repodoctor --config repodoctor.config.json # Load custom config and rule overrides
+repodoctor init-config                 # Generate a default repodoctor.config.json
+repodoctor --online                    # Live CVE & npm registry audit via OSV.dev
+repodoctor --offline                   # Force offline mode (skip live registry checks)
+repodoctor --staged                    # Scan staged git changes for leaked secrets
+repodoctor --history --history-depth 200 # Scan recent git commit history for leaked secrets
+repodoctor --include-tests             # Include test/fixture folders in secret scanning
 repodoctor --baseline .baseline.json   # Suppress known issues recorded in baseline snapshot
 repodoctor --baseline .baseline.json --update-baseline # Generate or refresh baseline snapshot
 repodoctor --ci --new-only             # CI mode: exit non-zero only on new issues not in baseline
@@ -279,11 +331,35 @@ npm run typecheck
 # Build with tsup
 npm run build
 
-# Run test suite with Vitest (152 tests)
+# Run test suite with Vitest
 npm test
 ```
 
+## Programmatic Usage (SDK)
+
+```ts
+import { scanProject, shouldFailScan, generateSarifReport } from "@gucluyumhe/repodoctor";
+
+const result = await scanProject("./my-app", {
+  online: true,
+  staged: true,
+  includeTests: false,
+});
+
+console.log(result.health.score, result.health.securityScore, result.health.reliabilityScore);
+
+if (shouldFailScan(result.diagnostics, { failOn: "warning" })) {
+  console.log(generateSarifReport(result));
+  process.exit(1);
+}
+```
+
 ---
+
+## Project Links
+
+- Showcase: [gucluyumhe.dev/projects/repodoctor](https://gucluyumhe.dev/projects/repodoctor)
+- Author & Engineering Blog: [gucluyumhe.dev](https://gucluyumhe.dev/)
 
 ## License
 

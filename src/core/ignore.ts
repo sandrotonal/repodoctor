@@ -186,6 +186,30 @@ export function isDiagnosticIgnored(config: IgnoreConfig, relPath: string, ruleI
   return false;
 }
 
+/**
+ * Returns true only when a path matches a global (ruleId-less) ignore pattern,
+ * allowing the file walker to skip reading the file or traversing the directory early.
+ */
+export function isPathFullyIgnored(config: IgnoreConfig, relPath: string): boolean {
+  const normalizedPath = relPath.replace(/\\/g, "/");
+  const trimmedDir = normalizedPath.endsWith("/") ? normalizedPath.slice(0, -1) : normalizedPath;
+
+  for (const rule of config.rules) {
+    if (rule.ruleId) {
+      continue;
+    }
+    if (
+      rule.regex.test(normalizedPath) ||
+      rule.regex.test(trimmedDir) ||
+      rule.regex.test(path.basename(trimmedDir))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const DEFAULT_IGNORE_TEMPLATE = `# .repodoctorignore — RepoDoctor Suppressions & Exclusions
 # Ignore directories or files by glob pattern
 tests/fixtures/**

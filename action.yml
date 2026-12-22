@@ -1,0 +1,108 @@
+name: "RepoDoctor Health & Security Scan"
+description: "Run local-first repository health, secret leak, monorepo, config, and supply-chain diagnostics with optional OSV.dev CVE auditing and SARIF output."
+author: "Ömer Özbay (https://gucluyumhe.dev/)"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  directory:
+    description: "Target project directory to scan"
+    required: false
+    default: "."
+  fail-on:
+    description: "Failure threshold (critical, warning, or info)"
+    required: false
+    default: "warning"
+  online:
+    description: "Enable live CVE and npm registry checks via OSV.dev (sends only package names and versions)"
+    required: false
+    default: "false"
+  include-tests:
+    description: "Include test and fixture directories during secret scanning"
+    required: false
+    default: "false"
+  history:
+    description: "Scan recent git commit history for leaked secrets"
+    required: false
+    default: "false"
+  history-depth:
+    description: "Number of recent commits to scan when history is true"
+    required: false
+    default: "100"
+  sarif-file:
+    description: "Optional output path for SARIF 2.1.0 report"
+    required: false
+    default: ""
+  markdown-summary:
+    description: "Write GitHub Flavored Markdown report to GITHUB_STEP_SUMMARY"
+    required: false
+    default: "true"
+  config:
+    description: "Optional path to repodoctor.config.json"
+    required: false
+    default: ""
+  baseline:
+    description: "Optional path to baseline JSON file for suppressing legacy findings"
+    required: false
+    default: ""
+  node-version:
+    description: "Node.js version to run RepoDoctor"
+    required: false
+    default: "20"
+  repodoctor-version:
+    description: "Version of @gucluyumhe/repodoctor to execute"
+    required: false
+    default: "latest"
+
+outputs:
+  sarif-file:
+    description: "Path to the generated SARIF report (if enabled)"
+    value: ${{ inputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run RepoDoctor
+      shell: bash
+      env:
+        INPUT_DIR: ${{ inputs.directory }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ONLINE: ${{ inputs.online }}
+        INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
+        INPUT_HISTORY: ${{ inputs.history }}
+        INPUT_HISTORY_DEPTH: ${{ inputs.history-depth }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_MARKDOWN_SUMMARY: ${{ inputs.markdown-summary }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_VERSION: ${{ inputs.repodoctor-version }}
+      run: |
+        ARGS=("$INPUT_DIR" "--fail-on" "$INPUT_FAIL_ON")
+        if [ "$INPUT_ONLINE" = "true" ]; then
+          ARGS+=("--online")
+        fi
+        if [ "$INPUT_INCLUDE_TESTS" = "true" ]; then
+          ARGS+=("--include-tests")
+        fi
+        if [ "$INPUT_HISTORY" = "true" ]; then
+          ARGS+=("--history" "--history-depth" "$INPUT_HISTORY_DEPTH")
+        fi
+        if [ -n "$INPUT_SARIF_FILE" ]; then
+          ARGS+=("--sarif" "$INPUT_SARIF_FILE")
+        fi
+        if [ "$INPUT_MARKDOWN_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          ARGS+=("--markdown" "$GITHUB_STEP_SUMMARY")
+        fi
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=("--config" "$INPUT_CONFIG")
+        fi
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=("--baseline" "$INPUT_BASELINE")
+        fi
+        npx --yes "@gucluyumhe/repodoctor@${INPUT_VERSION}" "${ARGS[@]}"

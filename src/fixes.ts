@@ -47,6 +47,60 @@ export async function isSymlinkSafe(targetPath: string): Promise<boolean> {
   return true;
 }
 
+function lcsDiffOps(oldLines: string[], newLines: string[]): Array<{ type: "equal" | "delete" | "insert"; line: string }> {
+  const m = oldLines.length;
+  const n = newLines.length;
+
+  // Bound DP matrix size to avoid excessive memory on huge files
+  if (m * n > 250_000) {
+    const ops: Array<{ type: "equal" | "delete" | "insert"; line: string }> = [];
+    for (const line of oldLines) ops.push({ type: "delete", line });
+    for (const line of newLines) ops.push({ type: "insert", line });
+    return ops;
+  }
+
+  const dp: Uint32Array[] = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    const row = dp[i]!;
+    const nextRow = dp[i + 1]!;
+    for (let j = n - 1; j >= 0; j--) {
+      if (oldLines[i] === newLines[j]) {
+        row[j] = (nextRow[j + 1] ?? 0) + 1;
+      } else {
+        const down = nextRow[j] ?? 0;
+        const right = row[j + 1] ?? 0;
+        row[j] = down >= right ? down : right;
+      }
+    }
+  }
+
+  const ops: Array<{ type: "equal" | "delete" | "insert"; line: string }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      ops.push({ type: "equal", line: oldLines[i]! });
+      i += 1;
+      j += 1;
+    } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
+      ops.push({ type: "delete", line: oldLines[i]! });
+      i += 1;
+    } else {
+      ops.push({ type: "insert", line: newLines[j]! });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    ops.push({ type: "delete", line: oldLines[i]! });
+    i += 1;
+  }
+  while (j < n) {
+    ops.push({ type: "insert", line: newLines[j]! });
+    j += 1;
+  }
+  return ops;
+}
+
 export function createUnifiedDiff(filename: string, oldContent: string | null, newContent: string): string {
   const normFilename = filename.replace(/\\/g, "/");
   const oldLines = oldContent !== null ? oldContent.split(/\r?\n/) : [];
@@ -58,17 +112,22 @@ export function createUnifiedDiff(filename: string, oldContent: string | null, n
     for (const line of newLines) {
       diffLines.push(`+${line}`);
     }
-  } else {
-    diffLines.push(`@@ -1,${oldLines.length} +1,${newLines.length} @@`);
-    for (const line of oldLines) {
-      if (!newLines.includes(line)) {
-        diffLines.push(`-${line}`);
-      }
-    }
-    for (const line of newLines) {
-      if (!oldLines.includes(line)) {
-        diffLines.push(`+${line}`);
-      }
+    return diffLines.join("\n");
+  }
+
+  const ops = lcsDiffOps(oldLines, newLines);
+  if (ops.every((op) => op.type === "equal")) {
+    return diffLines.join("\n");
+  }
+
+  diffLines.push(`@@ -1,${oldLines.length} +1,${newLines.length} @@`);
+  for (const op of ops) {
+    if (op.type === "equal") {
+      diffLines.push(` ${op.line}`);
+    } else if (op.type === "delete") {
+      diffLines.push(`-${op.line}`);
+    } else {
+      diffLines.push(`+${op.line}`);
     }
   }
   return diffLines.join("\n");

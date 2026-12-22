@@ -1,4 +1,5 @@
-import type { Diagnostic, ScanResult, Severity } from "../core/types.js";
+import type { ScanResult, Severity } from "../core/types.js";
+import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
 
 function cleanCell(text?: string | null): string {
   if (!text) return "-";
@@ -10,67 +11,80 @@ function cleanCell(text?: string | null): string {
     .trim();
 }
 
-function severityBadge(severity: Severity): string {
+function capitalize(text: string): string {
+  return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+function severityBadge(severity: Severity, locale: SupportedLocale): string {
+  const m = getMessages(locale);
   switch (severity) {
     case "critical":
-      return "🔴 **Critical**";
+      return `🔴 **${capitalize(m.critical)}**`;
     case "warning":
-      return "🟡 **Warning**";
+      return `🟡 **${capitalize(m.warning)}**`;
     case "info":
-      return "🔵 **Info**";
+      return `🔵 **${capitalize(m.info)}**`;
     case "success":
-      return "🟢 **Success**";
+      return `🟢 **${capitalize(m.passed)}**`;
   }
 }
 
-export function generateMarkdownReport(result: ScanResult): string {
+export function generateMarkdownReport(result: ScanResult, locale?: SupportedLocale): string {
+  const effectiveLocale = locale ?? result.locale ?? resolveLocale();
+  const m = getMessages(effectiveLocale);
+  const md = m.markdown;
+
   const counts = { critical: 0, warning: 0, info: 0, success: 0 };
   for (const d of result.diagnostics) {
     counts[d.severity] += 1;
   }
 
-  const issues = result.diagnostics.filter((d) => d.severity !== "success");
-  const passed = result.diagnostics.filter((d) => d.severity === "success");
+  const issues = result.diagnostics
+    .filter((d) => d.severity !== "success")
+    .map((d) => translateDiagnostic(d, effectiveLocale));
+  const passed = result.diagnostics
+    .filter((d) => d.severity === "success")
+    .map((d) => translateDiagnostic(d, effectiveLocale));
 
   const isPassed = counts.critical === 0;
-  const statusText = isPassed ? "✅ **Passed**" : "❌ **Action Required**";
-  const scorePercent = `${result.health.score}/100 (${result.health.grade.toUpperCase()})`;
+  const statusText = isPassed ? md.statusPassed : md.statusActionRequired;
+  const scorePercent = `${result.health.score}/100 (${m.grades[result.health.grade]})`;
   const secScore = result.health.securityScore ?? result.health.score;
-  const secGrade = (result.health.securityGrade ?? result.health.grade).toUpperCase();
+  const secGrade = m.grades[result.health.securityGrade ?? result.health.grade];
   const relScore = result.health.reliabilityScore ?? result.health.score;
-  const relGrade = (result.health.reliabilityGrade ?? result.health.grade).toUpperCase();
+  const relGrade = m.grades[result.health.reliabilityGrade ?? result.health.grade];
 
   const lines: string[] = [
-    "# 🩺 RepoDoctor Diagnostic Report",
+    md.title,
     "",
-    "| Metric | Value |",
+    `| ${md.metric} | ${md.value} |`,
     "| :--- | :--- |",
-    `| **Status** | ${statusText} |`,
-    `| **Health Score** | ${scorePercent} |`,
-    `| **Security Score** | ${secScore}/100 (${secGrade}) |`,
-    `| **Reliability Score** | ${relScore}/100 (${relGrade}) |`,
-    `| **Critical Issues** | ${counts.critical} |`,
-    `| **Warnings** | ${counts.warning} |`,
-    `| **Suggestions / Info** | ${counts.info} |`,
-    `| **Passing Checks** | ${counts.success} |`,
+    `| **${md.status}** | ${statusText} |`,
+    `| **${md.healthScore}** | ${scorePercent} |`,
+    `| **${md.securityScore}** | ${secScore}/100 (${secGrade}) |`,
+    `| **${md.reliabilityScore}** | ${relScore}/100 (${relGrade}) |`,
+    `| **${md.criticalIssues}** | ${counts.critical} |`,
+    `| **${md.warnings}** | ${counts.warning} |`,
+    `| **${md.suggestions}** | ${counts.info} |`,
+    `| **${md.passingChecks}** | ${counts.success} |`,
   ];
 
   if (result.coverage) {
     lines.push(
-      `| **Files Scanned** | ${result.coverage.filesScanned} (${result.coverage.filesSkipped} skipped) |`,
-      `| **Scan Duration** | ${result.coverage.durationMs}ms |`,
+      `| **${md.filesScanned}** | ${result.coverage.filesScanned} (${result.coverage.filesSkipped} ${m.skipped}) |`,
+      `| **${md.scanDuration}** | ${result.coverage.durationMs}ms |`,
     );
   }
 
   lines.push("");
 
   if (issues.length > 0) {
-    lines.push("### ⚠️ Findings & Recommendations", "");
-    lines.push("| Severity | Category / Check | Issue | Recommendation |");
+    lines.push(md.findingsHeading, "");
+    lines.push(`| ${md.colSeverity} | ${md.colCheck} | ${md.colIssue} | ${md.colRecommendation} |`);
     lines.push("| :--- | :--- | :--- | :--- |");
 
     for (const item of issues) {
-      const badge = severityBadge(item.severity);
+      const badge = severityBadge(item.severity, effectiveLocale);
       const title = cleanCell(item.title);
       const msg = cleanCell(item.message);
       const rec = cleanCell(item.recommendation);
@@ -78,11 +92,11 @@ export function generateMarkdownReport(result: ScanResult): string {
     }
     lines.push("");
   } else {
-    lines.push("> 🚀 **All systems green!** No issues, secret leaks, or vulnerabilities detected.", "");
+    lines.push(md.allGreen, "");
   }
 
   if (passed.length > 0) {
-    lines.push("<details>", `<summary><b>Passed Checks (${passed.length})</b></summary>`, "");
+    lines.push("<details>", `<summary><b>${md.passedChecks} (${passed.length})</b></summary>`, "");
     for (const item of passed) {
       lines.push(`- ✅ **${cleanCell(item.title)}**${item.message ? `: ${cleanCell(item.message)}` : ""}`);
     }
@@ -90,7 +104,7 @@ export function generateMarkdownReport(result: ScanResult): string {
   }
 
   lines.push("---");
-  lines.push("*Generated by [RepoDoctor](https://github.com/sandrotonal/repodoctor) — Enterprise Repository Diagnostics & Health Engine*");
+  lines.push(md.footer);
 
   return lines.join("\n") + "\n";
 }

@@ -106,4 +106,5 @@ export interface ScanResult extends ProjectFacts {
   diagnostics: Diagnostic[];
   health: HealthScore;
   coverage?: ScanCoverage;
+  locale?: "en" | "tr" | "de";
 }

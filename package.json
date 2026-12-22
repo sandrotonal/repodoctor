@@ -1,11 +1,19 @@
 {
   "name": "@gucluyumhe/repodoctor",
-  "version": "0.7.0",
-  "description": "Diagnose your project health, secret leaks, and misconfigurations before you waste time debugging.",
+  "version": "0.8.0",
+  "description": "Diagnose your project health, secret leaks, supply-chain CVEs, monorepo drift, and misconfigurations before you waste time debugging.",
   "type": "module",
   "license": "MIT",
   "author": "Ömer Özbay (https://gucluyumhe.dev/)",
-  "homepage": "https://gucluyumhe.dev/",
+  "homepage": "https://gucluyumhe.dev/projects/repodoctor",
+  "main": "./dist/lib.js",
+  "types": "./dist/lib.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib.d.ts",
+      "import": "./dist/lib.js"
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sandrotonal/repodoctor.git"
@@ -33,6 +41,7 @@
   },
   "files": [
     "dist",
+    "action.yml",
     "README.md",
     "LICENSE"
   ],

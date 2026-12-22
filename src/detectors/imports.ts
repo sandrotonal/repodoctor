@@ -198,9 +198,22 @@ export function packageNameFromSpecifier(specifier: string): string | null {
   return segments[0]!;
 }
 
+export function collectImportsFromText(text: string, filePath: string, target: ImportScan): void {
+  for (const specifier of extractSpecifiers(text, filePath)) {
+    const packageName = packageNameFromSpecifier(specifier);
+    if (packageName === null) {
+      continue;
+    }
+    target.packagesUsed.add(packageName);
+    target.packagesImported.add(packageName);
+  }
+}
+
 export async function scanImports(root: string): Promise<ImportScan> {
-  const packagesUsed = new Set<string>();
-  const packagesImported = new Set<string>();
+  const result: ImportScan = {
+    packagesUsed: new Set<string>(),
+    packagesImported: new Set<string>(),
+  };
   const files = await walkSourceFiles(root);
 
   for (const file of files) {
@@ -215,15 +228,8 @@ export async function scanImports(root: string): Promise<ImportScan> {
       continue;
     }
 
-    for (const specifier of extractSpecifiers(text, file)) {
-      const packageName = packageNameFromSpecifier(specifier);
-      if (packageName === null) {
-        continue;
-      }
-      packagesUsed.add(packageName);
-      packagesImported.add(packageName);
-    }
+    collectImportsFromText(text, file, result);
   }
 
-  return { packagesUsed, packagesImported };
+  return result;
 }
