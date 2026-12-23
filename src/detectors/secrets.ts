@@ -97,6 +97,8 @@ export function evaluateConfidence(
     lowerMatch.includes("your_key") ||
     lowerMatch.includes("your-token") ||
     lowerMatch.includes("your_token") ||
+    lowerMatch.includes("changeme") ||
+    lowerMatch.includes("replace_me") ||
     lowerMatch.startsWith("sk_test_") ||
     lowerMatch.endsWith("example")
   ) {
@@ -105,6 +107,26 @@ export function evaluateConfidence(
       suppressed: true,
       reason: "Known provider example or placeholder credential",
     };
+  }
+
+  // Suppress generic reference values like process.env.FOO or ${SECRET}
+  if (
+    _ruleId === "secret.generic-high-entropy" ||
+    _ruleId === "secret.bearer-token" ||
+    _ruleId === "secret.npmrc-auth-token"
+  ) {
+    if (
+      matchedSecret.includes("process.env") ||
+      matchedSecret.startsWith("${") ||
+      matchedSecret.startsWith("$") ||
+      calculateShannonEntropy(matchedSecret) < 3.4
+    ) {
+      return {
+        confidence: "suppressed",
+        suppressed: true,
+        reason: "Environment variable reference or low-entropy placeholder",
+      };
+    }
   }
 
   // Check file path context (docs, examples, samples)
@@ -238,6 +260,13 @@ const SCANNABLE_EXTENSIONS = new Set([
   ".md",
   ".html",
   ".sql",
+  ".tfstate",
+  ".tfvars",
+  ".npmrc",
+  ".pypirc",
+  ".cfg",
+  ".conf",
+  ".properties",
 ]);
 
 const MAX_FILES = 5000;
@@ -326,7 +355,109 @@ const SECRET_RULES: SecretRule[] = [
   {
     id: "secret.database-url",
     name: "Database Credentials in URL",
-    pattern: /\b(?:postgres|postgresql|mysql|mongodb|mongodb\+srv|redis):\/\/[a-zA-Z0-9_]+:([a-zA-Z0-9_!#$%&*+\-.:=?@~]{4,})@[a-zA-Z0-9_.-]+/g,
+    pattern: /\b(?:postgres|postgresql|mysql|mongodb|mongodb\+srv|redis|amqp|amqps):\/\/[a-zA-Z0-9_.-]+:([a-zA-Z0-9_!#$%&*+\-.:=?@~]{4,})@[a-zA-Z0-9_.-]+/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.aws-session-token",
+    name: "AWS Session / Secret Key",
+    pattern: /\b(?:aws_secret_access_key|AWS_SECRET_ACCESS_KEY|aws_session_token|AWS_SESSION_TOKEN)\s*[=:]\s*["']?([A-Za-z0-9/+=]{20,})["']?/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.azure-key",
+    name: "Azure Storage / Connection Key",
+    pattern: /\b(?:AccountKey|SharedAccessKey)\s*=\s*([A-Za-z0-9+/=]{32,})/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.gcp-service-account",
+    name: "Google Cloud Service Account JSON",
+    pattern: /"type"\s*:\s*"service_account"/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.npm-token",
+    name: "npm Access Token",
+    pattern: /\b(npm_[a-zA-Z0-9]{36})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.npmrc-auth-token",
+    name: ".npmrc Auth Token",
+    pattern: /_authToken\s*=\s*([A-Za-z0-9._-]{12,})/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.pypi-token",
+    name: "PyPI API Token",
+    pattern: /\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9\-_]{50,})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.docker-hub-token",
+    name: "Docker Hub Personal Access Token",
+    pattern: /\b(dckr_pat_[a-zA-Z0-9_-]{20,})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.gitlab-token",
+    name: "GitLab Personal / CI / Deploy Token",
+    pattern: /\b(glpat-[a-zA-Z0-9_-]{20,}|glcbt-[a-zA-Z0-9_-]{20,}|gldt-[a-zA-Z0-9_-]{20,})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.bitbucket-token",
+    name: "Bitbucket App Password / Token",
+    pattern: /\b(?:bitbucket[_-]?(?:token|app[_-]?password))\s*[=:]\s*["']?([A-Za-z0-9_\-]{18,})["']?/gi,
+    severity: "critical",
+  },
+  {
+    id: "secret.sentry-dsn",
+    name: "Sentry DSN with Key",
+    pattern: /https:\/\/([a-f0-9]{24,})@[a-z0-9.-]*sentry\.io\/\d+/gi,
+    severity: "warning",
+  },
+  {
+    id: "secret.sendgrid-key",
+    name: "SendGrid API Key",
+    pattern: /\b(SG\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.twilio-key",
+    name: "Twilio API Key / Auth Token",
+    pattern: /\b(SK[0-9a-fA-F]{32})\b/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.cloudflare-token",
+    name: "Cloudflare API Token",
+    pattern: /\b(?:CLOUDFLARE_API_TOKEN|CF_API_TOKEN|cloudflare[_-]?api[_-]?token)\s*[=:]\s*["']?([A-Za-z0-9_-]{35,})["']?/g,
+    severity: "critical",
+  },
+  {
+    id: "secret.firebase-key",
+    name: "Firebase Server / API Key",
+    pattern: /\b(?:FIREBASE_PRIVATE_KEY|FIREBASE_ADMIN_KEY|firebase[_-]?server[_-]?key)\s*[=:]\s*["']?([A-Za-z0-9_\-/+=]{24,})["']?/gi,
+    severity: "critical",
+  },
+  {
+    id: "secret.bearer-token",
+    name: "Hardcoded Authorization Bearer Token",
+    pattern: /Authorization["']?\s*[:=]\s*["']?Bearer\s+([A-Za-z0-9._\-]{24,})/gi,
+    severity: "warning",
+  },
+  {
+    id: "secret.generic-high-entropy",
+    name: "High-Entropy Hardcoded Secret",
+    pattern: /\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\s*[:=]\s*["']([A-Za-z0-9+/=_\-]{24,})["']/gi,
+    severity: "warning",
+  },
+  {
+    id: "secret.stripe-webhook",
+    name: "Stripe Webhook Signing Secret",
+    pattern: /\b(whsec_[a-zA-Z0-9]{24,})\b/g,
     severity: "critical",
   },
 ];
@@ -482,16 +613,96 @@ export function scanSecretsFromText(
   const findings: SecretFinding[] = [];
   const rules = extraRules.length > 0 ? [...SECRET_RULES, ...extraRules] : SECRET_RULES;
   const lines = text.split(/\r?\n/);
+  const normRel = relPath.toLowerCase().replace(/\\/g, "/");
+
+  // Context-aware structured infrastructure checks
+  if ((normRel.endsWith(".yaml") || normRel.endsWith(".yml")) && /\bkind:\s*Secret\b/.test(text) && /\b(data|stringData):\s*$/m.test(text)) {
+    findings.push({
+      ruleId: "secret.kubernetes-secret",
+      ruleName: "Kubernetes Secret Manifest",
+      file: relPath,
+      line: 1,
+      column: 1,
+      maskedMatch: "****",
+      severity: "warning",
+      confidence: "high",
+      suppressed: false,
+      reason: "Kubernetes Secret manifest committed to repository; use SealedSecrets, External Secrets, or Vault instead.",
+    });
+  }
+
+  if (normRel.endsWith(".tfstate") && /"terraform_version"/.test(text)) {
+    findings.push({
+      ruleId: "secret.terraform-state",
+      ruleName: "Terraform State File",
+      file: relPath,
+      line: 1,
+      column: 1,
+      maskedMatch: "****",
+      severity: "critical",
+      confidence: "high",
+      suppressed: false,
+      reason: "Terraform state files often store plaintext infrastructure secrets and credentials.",
+    });
+  }
+
+  if (normRel.endsWith(".docker/config.json") && /"auth"\s*:\s*"[A-Za-z0-9+/=]{12,}"/.test(text)) {
+    findings.push({
+      ruleId: "secret.docker-config-auth",
+      ruleName: "Docker Registry Credentials",
+      file: relPath,
+      line: 1,
+      column: 1,
+      maskedMatch: "****",
+      severity: "critical",
+      confidence: "high",
+      suppressed: false,
+      reason: "Docker config contains base64-encoded registry authentication credentials.",
+    });
+  }
+
+  const isCompose = /(?:^|\/)(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml$/i.test(normRel);
+  if (isCompose) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      const match = /\b(POSTGRES_PASSWORD|MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MONGO_INITDB_ROOT_PASSWORD|DB_PASSWORD)\s*[:=]\s*["']?([^"'\s$#]{4,})["']?/.exec(line);
+      if (match && !/^(?:\$\{|example|changeme|password|secret|root|postgres|test)/i.test(match[2]!)) {
+        findings.push({
+          ruleId: "secret.docker-compose-password",
+          ruleName: "Docker Compose Hardcoded Password",
+          file: relPath,
+          line: i + 1,
+          column: match.index + 1,
+          maskedMatch: maskSecret(match[2]!),
+          severity: "warning",
+          confidence: "high",
+          suppressed: false,
+          reason: `Hardcoded password assigned to ${match[1]} in Compose file.`,
+        });
+      }
+    }
+  }
+
+  const MAX_CUSTOM_LINE_LENGTH = 16_384;
+  const MAX_MATCHES_PER_RULE_LINE = 50;
+  const extraRuleSet = new Set(extraRules.map((r) => r.id));
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex]!;
     if (line.trim().length === 0) continue;
 
     for (const rule of rules) {
+      const isCustom = extraRuleSet.has(rule.id);
+      const targetLine = isCustom && line.length > MAX_CUSTOM_LINE_LENGTH ? line.slice(0, MAX_CUSTOM_LINE_LENGTH) : line;
       const flags = rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`;
       const regex = new RegExp(rule.pattern.source, flags);
       let match: RegExpExecArray | null;
-      while ((match = regex.exec(line)) !== null) {
+      let matchCount = 0;
+      while ((match = regex.exec(targetLine)) !== null) {
+        matchCount += 1;
+        if (matchCount > MAX_MATCHES_PER_RULE_LINE) {
+          break;
+        }
         if (match[0].length === 0) {
           regex.lastIndex += 1;
           continue;

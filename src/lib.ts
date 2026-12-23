@@ -4,6 +4,7 @@ export { EXIT_CODES, shouldFailScan, type ExitCode, type FailOnThreshold } from 
 export {
   loadRepoDoctorConfig,
   validateConfig,
+  isSafeRegexPattern,
   applyRuleOverrides,
   createDefaultConfigFile,
   type RepoDoctorConfig,
@@ -11,6 +12,13 @@ export {
   type RawCustomSecretRule,
   type LoadedConfig,
 } from "./core/config.js";
+export {
+  redactSensitiveData,
+  redactSensitiveText,
+  redactDiagnostic,
+  summarizePackageJson,
+  maskToken,
+} from "./core/redact.js";
 export {
   loadIgnoreConfig,
   parseIgnoreContent,
@@ -71,6 +79,7 @@ export type {
   HealthScore,
   PackageJsonData,
   PackageJsonResult,
+  PackageJsonSummary,
   PackageManager,
   PackageManagerDetection,
   ProjectFacts,

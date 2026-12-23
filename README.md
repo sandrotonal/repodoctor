@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Monorepo-pnpm%20%7C%20Turbo-F69220.svg?style=for-the-badge&logo=pnpm&logoColor=white" alt="Monorepo">
   <img src="https://img.shields.io/badge/Security-Secret%20Scanner-red.svg?style=for-the-badge&logo=securityscorecard&logoColor=white" alt="Security">
   <img src="https://img.shields.io/badge/SARIF-GitHub%20Code%20Scanning-blue.svg?style=for-the-badge&logo=githubactions&logoColor=white" alt="SARIF">
-  <img src="https://img.shields.io/badge/Version-0.8.0-0ea5e9?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/Version-0.8.3-0ea5e9?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/License-MIT-8A2BE2?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License">
 </p>
 
@@ -17,7 +17,19 @@
 > **Local-first repository health, security, framework, and monorepo diagnostic engine.**  
 > Diagnose why your project fails to install, build, or deploy — and catch leaked secrets before you push.
 
-RepoDoctor inspects your codebase locally in milliseconds. Your code **never leaves your machine**.
+RepoDoctor inspects your codebase locally. Source code and secrets **never leave your machine** (in `--online` mode, only package names and semver strings are sent to OSV.dev and the npm registry).
+
+---
+
+## Measured Benchmarks (Node.js v22, Windows)
+
+| Repo Size | Mode | Duration | Throughput | Peak RSS | RSS Delta | Limit Reached |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **1,001 files** | Default | `1,009 ms` | `992 files/s` | `94.7 MB` | `+7.6 MB` | No |
+| **5,000 files** (10k repo) | Default cap | `4,602 ms` | `1,086 files/s` | `109.5 MB` | `+23.1 MB` | Yes |
+| **10,001 files** | `--max-files 12000` | `8,277 ms` | `1,208 files/s` | `111.5 MB` | `+24.6 MB` | No |
+
+*(Bounded-memory single-pass walker: doubling from 5,000 to 10,001 files increased peak RSS by only **+2.0 MB**.)*
 
 ---
 
@@ -49,6 +61,17 @@ repodoctor guide --lang tr         # Full command/flag/exit-code guide in Turkis
 ```
 
 Locale resolution order: `--lang` flag → `repodoctor.config.json` (`"lang"`) → `REPODOCTOR_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` → default `en`.
+
+---
+
+## What's New in v0.8.3 (Production Security Hardening)
+
+- **Zero Raw Secret Leakage Across All Exporters**: Raw `packageJson.content` is strictly stripped from `ScanResult` and replaced with a safe `PackageJsonSummary` (script names only, never commands). A unified `redactSensitiveData()` layer masks tokens, URL credentials, query secrets, Bearer headers, private key bodies, and dangerous script commands across JSON, HTML, Markdown, SARIF, and terminal outputs.
+- **Expanded Secret & Infrastructure Coverage**: Added detection for AWS session/secret keys, Azure keys, GCP service accounts, npm tokens, `.npmrc` `_authToken`, PyPI, Docker Hub, GitLab, Bitbucket, Sentry DSN, SendGrid, Twilio, Cloudflare, Firebase, Stripe webhooks, `Authorization: Bearer`, context+entropy generic secrets, Kubernetes `Secret` YAML, Terraform `.tfstate`, `.docker/config.json`, and Docker Compose hardcoded passwords.
+- **Strict Config & Custom Regex Safety**: Rejects unknown config properties, `Infinity`/`NaN`/overflow values, path traversal in `config.ignore`, duplicate custom rule IDs, symlinked config files, invalid regex flags (no longer silently stripped), and expanded ReDoS patterns.
+- **Zero Production Vulnerabilities**: Upgraded `semver` to `^7.8.6` (`GHSA-rfgr-cjwv-66j6` resolved) — `npm audit --omit=dev` reports **0 vulnerabilities**.
+- **Hardened Online Audit & Auto-Fix**: Exponential backoff retry for HTTP `429`/5xx, SHA-256 versioned cache integrity checks (schema v2), `ALLOWED_FIX_FILES` allowlist, TOCTOU hash checks, and opt-in `--backup` (`.repodoctor.bak`) support.
+- **Production CI Matrix & Coverage Gate**: Node `18/20/22` (Linux) + Node `22` (Windows), production audit, `npm pack` clean consumer smoke test, Dependabot, and `v8` coverage thresholds (`vitest run --coverage`).
 
 ---
 
@@ -168,6 +191,7 @@ repodoctor --markdown summary.md       # Generate GitHub Flavored Markdown summa
 repodoctor --sarif results.sarif       # Export SARIF 2.1.0 for GitHub Security tab
 repodoctor --fix                       # Apply safe automated fixes
 repodoctor --fix --dry-run             # Preview automated fixes as unified diffs without touching files
+repodoctor --fix --backup              # Create .repodoctor.bak backups before applying fixes
 repodoctor --max-files 2000            # Limit scan to 2,000 files for high-speed audits
 repodoctor --max-file-size 512         # Skip files larger than 512 KB
 repodoctor --ci                        # Non-zero exit code on warnings or critical errors

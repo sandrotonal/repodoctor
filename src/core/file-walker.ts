@@ -143,7 +143,35 @@ export const SECRET_SCANNABLE_EXTENSIONS = new Set([
   ".md",
   ".html",
   ".sql",
+  ".tfstate",
+  ".tfvars",
+  ".npmrc",
+  ".pypirc",
+  ".cfg",
+  ".conf",
+  ".properties",
 ]);
+
+const SENSITIVE_BASENAMES = new Set([
+  ".npmrc",
+  ".pypirc",
+  ".netrc",
+  ".env",
+  "terraform.tfstate",
+  "credentials",
+]);
+
+function isSensitiveConfigPath(entryName: string, relPath: string): boolean {
+  const lowerName = entryName.toLowerCase();
+  const normRel = relPath.toLowerCase().replace(/\\/g, "/");
+  return (
+    SENSITIVE_BASENAMES.has(lowerName) ||
+    lowerName.startsWith(".env") ||
+    lowerName.endsWith(".tfstate") ||
+    normRel.endsWith(".docker/config.json") ||
+    normRel.endsWith(".kube/config")
+  );
+}
 
 function isTestFileName(name: string): boolean {
   const lower = name.toLowerCase();
@@ -279,7 +307,7 @@ export async function walkAndReadFiles(
       }
 
       const isSource = SOURCE_EXTENSIONS.has(ext);
-      const isSecretTarget = SECRET_SCANNABLE_EXTENSIONS.has(ext) || entry.name.startsWith(".env");
+      const isSecretTarget = SECRET_SCANNABLE_EXTENSIONS.has(ext) || isSensitiveConfigPath(entry.name, relPath);
 
       if (!isSource && !isSecretTarget) {
         filesSkipped += 1;

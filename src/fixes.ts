@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Diagnostic } from "./core/types.js";
@@ -15,6 +16,20 @@ export interface FixReport {
 
 export interface FixOptions {
   dryRun?: boolean;
+  backup?: boolean;
+}
+
+const ALLOWED_FIX_FILES = new Set([
+  ".gitignore",
+  ".dockerignore",
+  ".env",
+  ".env.example",
+  "tsconfig.json",
+  "tailwind.config.js",
+]);
+
+function sha256(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
 export function isPathSafe(root: string, targetPath: string): boolean {
@@ -143,12 +158,36 @@ async function readOr(root: string, name: string): Promise<string | null> {
   }
 }
 
-async function safeWrite(root: string, relPath: string, newContent: string, dryRun: boolean): Promise<boolean> {
+async function safeWrite(
+  root: string,
+  relPath: string,
+  newContent: string,
+  dryRun: boolean,
+  expectedHash?: string | null,
+  backup: boolean = false,
+): Promise<boolean> {
+  if (!ALLOWED_FIX_FILES.has(relPath)) return false;
   const fullPath = path.join(root, relPath);
   if (!isPathSafe(root, fullPath)) return false;
   if (!(await isSymlinkSafe(fullPath))) return false;
 
   if (!dryRun) {
+    // Verify file content has not changed since planning the fix (TOCTOU guard)
+    if (expectedHash !== undefined) {
+      let currentContent: string | null = null;
+      try {
+        currentContent = await readFile(fullPath, "utf8");
+      } catch {
+        currentContent = null;
+      }
+      const currentHash = currentContent !== null ? sha256(currentContent) : null;
+      if (currentHash !== expectedHash) {
+        return false;
+      }
+      if (backup && currentContent !== null) {
+        await writeFile(`${fullPath}.repodoctor.bak`, currentContent, "utf8");
+      }
+    }
     await writeFile(fullPath, newContent, "utf8");
   }
   return true;
@@ -158,6 +197,7 @@ async function ensureGitIgnoreEntries(
   root: string,
   entries: string[],
   dryRun: boolean,
+  backup: boolean = false,
 ): Promise<{ applied: boolean; diff?: FixDiff }> {
   const targetPath = path.join(root, ".gitignore");
   if (!isPathSafe(root, targetPath) || !(await isSymlinkSafe(targetPath))) {
@@ -181,7 +221,8 @@ async function ensureGitIgnoreEntries(
     diff: createUnifiedDiff(".gitignore", existing, newContent),
   };
 
-  const ok = await safeWrite(root, ".gitignore", newContent, dryRun);
+  const expectedHash = existing !== null ? sha256(existing) : null;
+  const ok = await safeWrite(root, ".gitignore", newContent, dryRun, expectedHash, backup);
   return { applied: ok, diff };
 }
 
@@ -313,10 +354,11 @@ export async function applyFixes(
   const applied: string[] = [];
   const diffs: FixDiff[] = [];
   const dryRun = !!options.dryRun;
+  const backup = !!options.backup;
 
   for (const diagnostic of diagnostics) {
     if (diagnostic.id === "env.not-gitignored") {
-      const res = await ensureGitIgnoreEntries(root, [".env", ".env.local"], dryRun);
+      const res = await ensureGitIgnoreEntries(root, [".env", ".env.local"], dryRun, backup);
       if (res.applied) {
         applied.push("Added .env and .env.local to .gitignore");
         if (res.diff) diffs.push(res.diff);
@@ -358,7 +400,7 @@ export async function applyFixes(
       const fileName = diagnostic.id.split(":")[1];
       // Guard against path traversal in rule IDs
       if (fileName && !fileName.includes("..") && !fileName.includes("/") && !fileName.includes("\\")) {
-        const res = await ensureGitIgnoreEntries(root, [fileName], dryRun);
+        const res = await ensureGitIgnoreEntries(root, [fileName], dryRun, backup);
         if (res.applied) {
           applied.push(`Added sensitive file '${fileName}' to .gitignore`);
           if (res.diff) diffs.push(res.diff);

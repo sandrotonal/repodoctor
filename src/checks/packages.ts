@@ -1,5 +1,6 @@
 import type { Diagnostic } from "../core/types.js";
 import type { PackageSupplyChainResult } from "../detectors/packages.js";
+import { redactSensitiveText } from "../core/redact.js";
 
 export function checkPackages(result: PackageSupplyChainResult): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
@@ -23,20 +24,22 @@ export function checkPackages(result: PackageSupplyChainResult): Diagnostic[] {
       id: `packages.install-script:${risk.scriptName}`,
       severity: "critical",
       title: `Suspicious install script command in "${risk.scriptName}"`,
-      message: `${risk.reason}: "${risk.command}".`,
+      message: `${risk.reason} (command redacted for safety: "${redactSensitiveText(risk.command).slice(0, 80)}").`,
       recommendation: "Review install script before allowing execution in CI or local environment. Avoid piping remote URLs into shell.",
       category: "security",
       confidence: "high",
+      location: { file: "package.json" },
     });
   }
 
   // 3. Insecure dependency protocols or wildcard versions (Warning / Critical)
   for (const dep of result.insecureDependencies) {
     const isCritical = dep.type === "http-url";
+    const safeVersion = redactSensitiveText(dep.version);
     diagnostics.push({
       id: `packages.insecure-dependency:${dep.name}`,
       severity: isCritical ? "critical" : "warning",
-      title: `Insecure dependency specification: "${dep.name}" (${dep.version})`,
+      title: `Insecure dependency specification: "${dep.name}" (${safeVersion})`,
       message: dep.reason,
       recommendation:
         dep.type === "http-url"
@@ -46,6 +49,7 @@ export function checkPackages(result: PackageSupplyChainResult): Diagnostic[] {
             : "Declare an explicit semantic version range instead of wildcard or 'latest'.",
       category: "security",
       confidence: "high",
+      location: { file: "package.json" },
     });
   }
 

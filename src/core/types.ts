@@ -42,9 +42,22 @@ export interface PackageJsonData {
   [key: string]: unknown;
 }
 
+export interface PackageJsonSummary {
+  name?: string;
+  version?: string;
+  scripts?: string[];
+  dependencyCount?: number;
+  devDependencyCount?: number;
+  license?: string;
+  enginesNode?: string;
+  packageManager?: string;
+}
+
 export interface PackageJsonResult {
   exists: boolean;
-  content: PackageJsonData | null;
+  /** Internal raw content; NEVER exported by reporters or returned by scanProject. */
+  content?: PackageJsonData | null;
+  summary?: PackageJsonSummary;
   parseError: string | null;
 }
 

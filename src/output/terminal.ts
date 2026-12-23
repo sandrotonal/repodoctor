@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { Diagnostic, HealthGrade, ScanResult, Severity } from "../core/types.js";
 import { CATEGORY_ORDER, categoryOf } from "../core/categories.js";
 import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
+import { redactSensitiveData } from "../core/redact.js";
 import { clamp, segmentBar, wordWrap } from "./theme.js";
 import { renderLogo } from "./logo.js";
 
@@ -11,7 +12,8 @@ export function renderScan(result: ScanResult, style: ScanStyle = "plain", local
   process.stdout.write(`${formatScan(result, style, locale)}\n`);
 }
 
-export function formatScan(result: ScanResult, style: ScanStyle, locale?: SupportedLocale): string {
+export function formatScan(rawResult: ScanResult, style: ScanStyle, locale?: SupportedLocale): string {
+  const result = redactSensitiveData(rawResult);
   const effectiveLocale = locale ?? result.locale ?? resolveLocale();
   return style === "panel"
     ? formatPanelScan(result, effectiveLocale)

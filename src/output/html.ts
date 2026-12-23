@@ -2,6 +2,7 @@ import type { Diagnostic, ScanResult, Severity } from "../core/types.js";
 import { categoryOf } from "../core/categories.js";
 import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
 import { TOOL_VERSION } from "../core/version.js";
+import { redactSensitiveData } from "../core/redact.js";
 
 function escapeHtml(str: string): string {
   return str
@@ -48,7 +49,8 @@ function capitalize(str: string): string {
   return str.length > 0 ? str.charAt(0).toUpperCase() + str.slice(1) : str;
 }
 
-export function generateHtmlReport(result: ScanResult, locale?: SupportedLocale): string {
+export function generateHtmlReport(rawResult: ScanResult, locale?: SupportedLocale): string {
+  const result = redactSensitiveData(rawResult);
   const effectiveLocale = locale ?? result.locale ?? resolveLocale();
   const m = getMessages(effectiveLocale);
   const counts = { critical: 0, warning: 0, info: 0, success: 0 };
@@ -67,8 +69,8 @@ export function generateHtmlReport(result: ScanResult, locale?: SupportedLocale)
   const overallScore = result.health.score;
   const securityScore = result.health.securityScore ?? overallScore;
   const reliabilityScore = result.health.reliabilityScore ?? overallScore;
-  const targetLabel = result.packageJson.content?.name
-    ? `${result.packageJson.content.name}`
+  const targetLabel = result.packageJson.summary?.name
+    ? `${result.packageJson.summary.name}`
     : result.root;
 
   const searchPlaceholder =
@@ -748,7 +750,7 @@ export function generateHtmlReport(result: ScanResult, locale?: SupportedLocale)
         <span class="version-tag">v${escapeHtml(TOOL_VERSION)}</span>
       </div>
       <h1 class="report-title">${escapeHtml(m.html.reportTitle)}</h1>
-      <p class="target-path">${escapeHtml(result.packageJson.content?.name ? `${result.packageJson.content.name} — ${result.root}` : result.root)}</p>
+      <p class="target-path">${escapeHtml(result.packageJson.summary?.name ? `${result.packageJson.summary.name} — ${result.root}` : result.root)}</p>
       ${coverageLine ? `<div class="coverage-line">${coverageLine}</div>` : ""}
     </header>
 

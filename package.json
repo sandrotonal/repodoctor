@@ -1,6 +1,6 @@
 {
   "name": "@gucluyumhe/repodoctor",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Diagnose your project health, secret leaks, supply-chain CVEs, monorepo drift, and misconfigurations before you waste time debugging.",
   "type": "module",
   "license": "MIT",
@@ -52,17 +52,20 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
+    "test:coverage": "npm run build && vitest run --coverage",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
     "dev": "tsx src/index.ts"
   },
   "dependencies": {
     "chalk": "^5.4.1",
     "commander": "^12.1.0",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "typescript": "^5.7.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/semver": "^7.8.0",
+    "@vitest/coverage-v8": "^2.1.9",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",

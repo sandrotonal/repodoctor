@@ -30,6 +30,7 @@ interface CliOptions {
   ci: boolean;
   fix: boolean;
   dryRun?: boolean;
+  backup?: boolean;
   style?: string;
   lang?: string;
   html?: string;
@@ -78,6 +79,7 @@ export function run(argv: string[] = process.argv): void {
     .option("--ci", "machine-readable mode; exits non-zero on warnings or worse")
     .option("--fix", "attempt safe automatic fixes for the issues found")
     .option("--dry-run", "preview fixes as unified diffs without modifying files")
+    .option("--backup", "create .repodoctor.bak backup files before applying fixes")
     .option("--style <mode>", "output style: plain, panel or auto (default: auto)")
     .option("--lang <code>", "output language: en, tr, or de (default: auto from config/env)")
     .option("--html <file>", "export interactive HTML report to file")
@@ -182,7 +184,10 @@ export function run(argv: string[] = process.argv): void {
         }
 
         if (options.fix) {
-          const { applied, diffs } = await applyFixes(result.root, result.diagnostics, { dryRun: options.dryRun });
+          const { applied, diffs } = await applyFixes(result.root, result.diagnostics, {
+            dryRun: options.dryRun,
+            backup: options.backup,
+          });
           if (options.dryRun) {
             if (applied.length > 0) {
               console.error(chalk.cyan(`[DRY-RUN] ${applied.length} fix(es) available (no files modified):`));

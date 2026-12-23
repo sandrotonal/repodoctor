@@ -16,7 +16,10 @@ function nameMentionedInText(name: string, text: string): boolean {
 const BIN_ALIASES: Readonly<Record<string, string[]>> = {
   typescript: ["tsc", "tsserver"],
   vue: ["vue-tsc"],
-  "next": ["next"],
+  next: ["next"],
+  "@vitest/coverage-v8": ["--coverage", "coverage"],
+  "@vitest/coverage-istanbul": ["--coverage", "coverage"],
+  "@vitest/ui": ["--ui"],
 };
 
 function scriptMentionCandidates(name: string): string[] {

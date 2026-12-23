@@ -68,7 +68,7 @@ Reihenfolge der Spracherkennung:
 | `--staged` | Scannt nur gestagte Git-Änderungen auf geleakte Secrets. |
 | `--history --history-depth 100` | Durchsucht die letzten Commits nach früher geleakten und gelöschten Secrets. |
 | `--include-tests` | Bezieht `tests/`- und `fixtures/`-Ordner in den Secret-Scan ein. |
-| `--fix` / `--fix --dry-run` | Wendet sichere Korrekturen an oder zeigt eine echte LCS-Diff-Vorschau. |
+| `--fix` / `--fix --dry-run` / `--backup` | Wendet sichere Korrekturen an, zeigt eine LCS-Diff-Vorschau oder erstellt `.repodoctor.bak`-Backups. |
 | `--html <datei>` | Exportiert einen interaktiven HTML-Bericht in der gewählten Sprache. |
 | `--markdown <datei>` | Exportiert eine Markdown-Zusammenfassung für CI-Pipelines. |
 | `--sarif <datei>` | Exportiert SARIF 2.1.0 inkl. `partialFingerprints` für GitHub Code Scanning. |

@@ -52,6 +52,7 @@ import { filterBaselineDiagnostics, generateFingerprint } from "./baseline.js";
 import { applyRuleOverrides, loadRepoDoctorConfig, type RepoDoctorConfig } from "./config.js";
 import { walkAndReadFiles } from "./file-walker.js";
 import { resolveLocale, type SupportedLocale } from "./i18n.js";
+import { redactDiagnostic, redactSensitiveText, summarizePackageJson } from "./redact.js";
 
 export interface ScanOptions {
   onProgress?: (label: string) => void;
@@ -111,7 +112,7 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
       envExampleExists: false,
       envFiles: [],
       packageManager: { manager: null, lockFiles: [], ambiguous: false },
-      packageJson: { exists: false, content: null, parseError: null },
+      packageJson: { exists: false, parseError: null },
       diagnostics,
       health: computeHealthScore(diagnostics),
     };
@@ -129,6 +130,7 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     track(readEnvState(absoluteRoot), "Checking environment variables", onProgress),
   ]);
 
+  const packageJsonData = packageJson.content ?? null;
   const ignoreConfig = mergeIgnoreConfigs(rawIgnoreConfig, loadedConfig.config.ignore);
   const effectiveMaxFiles = options.maxFiles ?? loadedConfig.config.maxFiles;
   const effectiveMaxFileSize =
@@ -144,7 +146,7 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     packagesImported: new Set<string>(),
   };
   const secretFindings: SecurityScan["secretFindings"] = [];
-  const dangerousScripts = scanDangerousScripts(packageJson.content);
+  const dangerousScripts = scanDangerousScripts(packageJsonData);
 
   const walkStats = await track(
     walkAndReadFiles(
@@ -185,19 +187,19 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
       ? track(readNpmLock(absoluteRoot), "Reading npm lock file", onProgress)
       : Promise.resolve(null),
     files.gitRepo ? track(readGitState(absoluteRoot), "Inspecting git state", onProgress) : Promise.resolve(null),
-    track(detectPorts(absoluteRoot, packageJson.content), "Checking configured ports", onProgress),
+    track(detectPorts(absoluteRoot, packageJsonData), "Checking configured ports", onProgress),
     track(detectConfigs(absoluteRoot), "Checking TypeScript and tooling configs", onProgress),
-    track(detectFrameworks(absoluteRoot, packageJson.content), "Analyzing web frameworks", onProgress),
-    track(detectWorkspaces(absoluteRoot, packageJson.content), "Scanning monorepo workspaces", onProgress),
+    track(detectFrameworks(absoluteRoot, packageJsonData), "Analyzing web frameworks", onProgress),
+    track(detectWorkspaces(absoluteRoot, packageJsonData), "Scanning monorepo workspaces", onProgress),
     track(detectCiWorkflows(absoluteRoot), "Scanning CI/CD workflows", onProgress),
   ]);
 
-  const packages = checkPackageSupplyChain(packageJson.content);
+  const packages = checkPackageSupplyChain(packageJsonData);
 
   const [onlineAudit, stagedScan, historyScan] = await Promise.all([
     effectiveOnline
       ? track(
-          runOnlineSupplyChainAudit(packageJson.content, options.onlineOptions),
+          runOnlineSupplyChainAudit(packageJsonData, options.onlineOptions),
           "Auditing dependencies online (OSV.dev & npm)",
           onProgress,
         )
@@ -325,7 +327,22 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     }
   }
 
-  const health = computeHealthScore(diagnostics);
+  const redactedDiagnostics = diagnostics.map((d) => {
+    const isSecurity =
+      d.category === "security" ||
+      d.id.startsWith("secret") ||
+      d.id.startsWith("security") ||
+      d.id.startsWith("supply-chain") ||
+      d.id.startsWith("git.staged-secret") ||
+      d.id.startsWith("git.history-secret");
+    return redactDiagnostic({
+      ...d,
+      category: d.category ?? (isSecurity ? "security" : "reliability"),
+      confidence: d.confidence ?? (d.suppressed ? "suppressed" : "high"),
+      fingerprint: d.fingerprint ?? generateFingerprint(d),
+    });
+  });
+  const health = computeHealthScore(redactedDiagnostics);
   const durationMs = Math.round(performance.now() - startTime);
   const coverage: ScanCoverage = {
     filesDiscovered: security.filesDiscovered,
@@ -338,12 +355,18 @@ export async function scanProject(root: string, options: ScanOptions = {}): Prom
     skippedReasons: security.skippedReasons,
   };
 
+  const safeSummary = summarizePackageJson(packageJsonData);
+
   return {
     root: absoluteRoot,
     ...files,
     packageManager,
-    packageJson,
-    diagnostics,
+    packageJson: {
+      exists: packageJson.exists,
+      parseError: packageJson.parseError ? redactSensitiveText(packageJson.parseError) : null,
+      ...(safeSummary ? { summary: safeSummary } : {}),
+    },
+    diagnostics: redactedDiagnostics,
     health,
     coverage,
     locale: effectiveLocale,
@@ -507,12 +530,13 @@ async function buildDiagnostics(ctx: BuildContext): Promise<Diagnostic[]> {
     diagnostics.push({ id: "project.env-example", severity: "success", title: ".env.example detected" });
   }
 
+  const pkgData = packageJson.content ?? null;
   diagnostics.push(...checkNodeProject(files.packageJsonExists));
-  diagnostics.push(...checkPackageJson(packageJson.content, packageJson.parseError, packageManager));
-  diagnostics.push(...checkNodeVersion(process.version, packageJson.content));
+  diagnostics.push(...checkPackageJson(pkgData, packageJson.parseError, packageManager));
+  diagnostics.push(...checkNodeVersion(process.version, pkgData));
   diagnostics.push(
     ...checkDependencies({
-      data: packageJson.content,
+      data: pkgData,
       nodeModulesInstalled: files.nodeModulesInstalled,
       packageManager,
       npmLock,
@@ -521,7 +545,7 @@ async function buildDiagnostics(ctx: BuildContext): Promise<Diagnostic[]> {
   diagnostics.push(...checkEnv(envState));
   diagnostics.push(...checkGit(git, files.gitRepo));
   diagnostics.push(...(await checkPortConflicts(ports)));
-  diagnostics.push(...checkDependencyUsage({ data: packageJson.content, imports }));
+  diagnostics.push(...checkDependencyUsage({ data: pkgData, imports }));
   diagnostics.push(...checkSecurity(security));
   diagnostics.push(...checkConfigs(configs));
   diagnostics.push(...checkFrameworks(frameworks));

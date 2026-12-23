@@ -1,0 +1,3 @@
+# .repodoctorignore — RepoDoctor Suppressions & Exclusions
+# Suppress synthetic documentation example key inside internal planning checklist
+secret.aws-key:YAPILACAK.MD

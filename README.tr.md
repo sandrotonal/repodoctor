@@ -72,7 +72,7 @@ Dil seçimi öncelik sırası:
 | `--staged` | Yalnızca git staged değişikliklerini secret sızıntısına karşı tarar. |
 | `--history --history-depth 100` | Son commit geçmişinde sızıp silinmiş secret anahtarlarını maskelenmiş şekilde yakalar. |
 | `--include-tests` | Varsayılan olarak atlanan `tests/` / `fixtures/` klasörlerini secret taramasına dahil eder. |
-| `--fix` / `--fix --dry-run` | Güvenli yapılandırma düzeltmelerini uygular veya LCS satır diff önizlemesi gösterir. |
+| `--fix` / `--fix --dry-run` / `--backup` | Güvenli yapılandırma düzeltmelerini uygular, LCS diff önizler veya `.repodoctor.bak` yedeği alır. |
 | `--html <dosya>` | Etkileşimli, koyu temalı, dil destekli HTML raporu üretir. |
 | `--markdown <dosya>` | CI özeti için GitHub Flavored Markdown raporu üretir. |
 | `--sarif <dosya>` | GitHub Code Scanning için SARIF 2.1.0 (`partialFingerprints` dahil) üretir. |

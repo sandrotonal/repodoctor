@@ -1,5 +1,6 @@
 import type { ScanResult, Severity } from "../core/types.js";
 import { getMessages, resolveLocale, translateDiagnostic, type SupportedLocale } from "../core/i18n.js";
+import { redactSensitiveData } from "../core/redact.js";
 
 function cleanCell(text?: string | null): string {
   if (!text) return "-";
@@ -29,7 +30,8 @@ function severityBadge(severity: Severity, locale: SupportedLocale): string {
   }
 }
 
-export function generateMarkdownReport(result: ScanResult, locale?: SupportedLocale): string {
+export function generateMarkdownReport(rawResult: ScanResult, locale?: SupportedLocale): string {
+  const result = redactSensitiveData(rawResult);
   const effectiveLocale = locale ?? result.locale ?? resolveLocale();
   const m = getMessages(effectiveLocale);
   const md = m.markdown;

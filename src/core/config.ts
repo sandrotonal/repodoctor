@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Diagnostic, Severity } from "./types.js";
 import type { FailOnThreshold } from "./exit-codes.js";
@@ -38,15 +38,47 @@ export interface LoadedConfig {
 const DEFAULT_CONFIG_FILENAMES = ["repodoctor.config.json", ".repodoctorrc.json", ".repodoctorrc"];
 const VALID_RULE_SETTINGS = new Set<string>(["off", "info", "warning", "critical"]);
 const VALID_FAIL_ON = new Set<string>(["critical", "warning", "info"]);
+const VALID_REGEX_FLAGS = new Set<string>(["g", "i", "m"]);
+const KNOWN_CONFIG_KEYS = new Set<string>([
+  "lang",
+  "maxFiles",
+  "maxFileSizeKb",
+  "includeTests",
+  "failOn",
+  "online",
+  "ignore",
+  "rules",
+  "customSecretRules",
+]);
+const MAX_CONFIG_FILES = 1_000_000;
+const MAX_CONFIG_FILE_SIZE_KB = 100_000; // 100 MB ceiling prevents overflow & OOM
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isSafeRegexPattern(pattern: string): boolean {
-  // Basic ReDoS guard: reject excessively long patterns or trivially nested quantifiers
-  if (pattern.length === 0 || pattern.length > 512) return false;
-  if (/\([^)]*[+*][^)]*\)[+*]/.test(pattern)) return false;
+/**
+ * Static ReDoS safety check for user-defined custom secret regexes.
+ * Rejects excessively long patterns, nested quantifiers, overlapping alternations
+ * with quantifiers, and quantified backreferences.
+ */
+export function isSafeRegexPattern(pattern: string): boolean {
+  if (pattern.length === 0 || pattern.length > 256) return false;
+  // Nested quantifiers: (a+)+, (a*)*, ([a-z]+){2,}, (.*)+
+  if (/\([^)]*(?:[+*]|\{\d+,?\d*\})[^)]*\)(?:[+*]|\{\d+,?\d*\})/.test(pattern)) return false;
+  // Overlapping repeated alternation inside a quantified group: (a|aa)+, (a|a)+
+  if (/\([^)|]*\|[^)]*\)(?:[+*]|\{\d+,?\d*\})/.test(pattern)) {
+    const altMatch = /\(([^)|]+)\|([^)]+)\)(?:[+*]|\{\d+,?\d*\})/.exec(pattern);
+    if (altMatch) {
+      const left = altMatch[1]!.trim();
+      const right = altMatch[2]!.trim();
+      if (left.length > 0 && right.length > 0 && (left.startsWith(right) || right.startsWith(left))) {
+        return false;
+      }
+    }
+  }
+  // Quantified backreference: (\1)+ or \1+
+  if (/\\[1-9][+*]/.test(pattern)) return false;
   return true;
 }
 
@@ -76,19 +108,37 @@ export function validateConfig(raw: unknown): {
     }
   }
 
+  for (const key of Object.keys(raw)) {
+    if (!KNOWN_CONFIG_KEYS.has(key)) {
+      errors.push(`Unknown configuration property: "${key}".`);
+    }
+  }
+
   if (raw.maxFiles !== undefined) {
-    if (typeof raw.maxFiles === "number" && Number.isInteger(raw.maxFiles) && raw.maxFiles > 0) {
+    if (
+      typeof raw.maxFiles === "number" &&
+      Number.isFinite(raw.maxFiles) &&
+      Number.isInteger(raw.maxFiles) &&
+      raw.maxFiles > 0 &&
+      raw.maxFiles <= MAX_CONFIG_FILES
+    ) {
       config.maxFiles = raw.maxFiles;
     } else {
-      errors.push("config.maxFiles must be a positive integer.");
+      errors.push(`config.maxFiles must be a positive integer between 1 and ${MAX_CONFIG_FILES}.`);
     }
   }
 
   if (raw.maxFileSizeKb !== undefined) {
-    if (typeof raw.maxFileSizeKb === "number" && Number.isInteger(raw.maxFileSizeKb) && raw.maxFileSizeKb > 0) {
+    if (
+      typeof raw.maxFileSizeKb === "number" &&
+      Number.isFinite(raw.maxFileSizeKb) &&
+      Number.isInteger(raw.maxFileSizeKb) &&
+      raw.maxFileSizeKb > 0 &&
+      raw.maxFileSizeKb <= MAX_CONFIG_FILE_SIZE_KB
+    ) {
       config.maxFileSizeKb = raw.maxFileSizeKb;
     } else {
-      errors.push("config.maxFileSizeKb must be a positive integer.");
+      errors.push(`config.maxFileSizeKb must be a positive integer between 1 and ${MAX_CONFIG_FILE_SIZE_KB}.`);
     }
   }
 
@@ -118,7 +168,15 @@ export function validateConfig(raw: unknown): {
 
   if (raw.ignore !== undefined) {
     if (Array.isArray(raw.ignore) && raw.ignore.every((item) => typeof item === "string")) {
-      config.ignore = raw.ignore;
+      const safeIgnore: string[] = [];
+      for (const pattern of raw.ignore) {
+        if (pattern.includes("..") || pattern.includes("\0")) {
+          errors.push(`config.ignore pattern "${pattern}" cannot contain path traversal ("..") or null bytes.`);
+        } else {
+          safeIgnore.push(pattern);
+        }
+      }
+      config.ignore = safeIgnore;
     } else {
       errors.push("config.ignore must be an array of glob pattern strings.");
     }
@@ -143,6 +201,7 @@ export function validateConfig(raw: unknown): {
   if (raw.customSecretRules !== undefined) {
     if (Array.isArray(raw.customSecretRules)) {
       const validatedCustom: RawCustomSecretRule[] = [];
+      const seenRuleIds = new Set<string>();
       for (let i = 0; i < raw.customSecretRules.length; i++) {
         const entry = raw.customSecretRules[i];
         if (!isPlainObject(entry)) {
@@ -154,27 +213,48 @@ export function validateConfig(raw: unknown): {
           errors.push(`config.customSecretRules[${i}].id must be a non-empty string.`);
           continue;
         }
+        const normalizedId = id.startsWith("secret.") ? id : `secret.custom.${id}`;
+        if (seenRuleIds.has(normalizedId)) {
+          errors.push(`config.customSecretRules[${i}].id "${id}" is duplicated.`);
+          continue;
+        }
         if (typeof name !== "string" || name.trim().length === 0) {
           errors.push(`config.customSecretRules[${i}].name must be a non-empty string.`);
           continue;
         }
         if (typeof pattern !== "string" || !isSafeRegexPattern(pattern)) {
-          errors.push(`config.customSecretRules[${i}].pattern is empty, too long, or unsafe.`);
+          errors.push(`config.customSecretRules[${i}].pattern is empty, too long, or unsafe (ReDoS risk).`);
           continue;
         }
-        const safeFlags = typeof flags === "string" ? flags.replace(/[^gim]/g, "") : "g";
-        const finalFlags = safeFlags.includes("g") ? safeFlags : `${safeFlags}g`;
-        const resolvedSeverity: "critical" | "warning" =
-          severity === "warning" ? "warning" : "critical";
+        let finalFlags = "g";
+        if (flags !== undefined) {
+          if (typeof flags !== "string") {
+            errors.push(`config.customSecretRules[${i}].flags must be a string.`);
+            continue;
+          }
+          const invalidChars = [...flags].filter((ch) => !VALID_REGEX_FLAGS.has(ch));
+          if (invalidChars.length > 0) {
+            errors.push(
+              `config.customSecretRules[${i}].flags contains unsupported flag(s): "${[...new Set(invalidChars)].join("")}". Allowed: g, i, m.`,
+            );
+            continue;
+          }
+          const uniqueFlags = [...new Set(flags)];
+          if (!uniqueFlags.includes("g")) uniqueFlags.push("g");
+          finalFlags = uniqueFlags.join("");
+        }
         if (severity !== undefined && severity !== "critical" && severity !== "warning") {
           errors.push(`config.customSecretRules[${i}].severity must be "critical" or "warning".`);
           continue;
         }
+        const resolvedSeverity: "critical" | "warning" =
+          severity === "warning" ? "warning" : "critical";
 
         try {
           const compiled = new RegExp(pattern, finalFlags);
+          seenRuleIds.add(normalizedId);
           compiledSecretRules.push({
-            id: id.startsWith("secret.") ? id : `secret.custom.${id}`,
+            id: normalizedId,
             name,
             pattern: compiled,
             severity: resolvedSeverity,
@@ -233,6 +313,26 @@ export async function loadRepoDoctorConfig(
 
   if (!targetPath) {
     return { path: null, config: {}, compiledSecretRules: [], errors: [] };
+  }
+
+  let targetStat;
+  try {
+    targetStat = await lstat(targetPath);
+    if (targetStat.isSymbolicLink()) {
+      return {
+        path: targetPath,
+        config: {},
+        compiledSecretRules: [],
+        errors: [`Refusing to load symlinked config file: ${targetPath}`],
+      };
+    }
+  } catch (err) {
+    return {
+      path: targetPath,
+      config: {},
+      compiledSecretRules: [],
+      errors: [`Failed to inspect config file: ${err instanceof Error ? err.message : String(err)}`],
+    };
   }
 
   let rawText: string;

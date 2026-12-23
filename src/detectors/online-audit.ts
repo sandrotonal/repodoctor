@@ -46,24 +46,44 @@ const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const DEFAULT_MAX_REGISTRY_CHECKS = 40;
 const DEFAULT_STALE_YEARS = 3;
+const CACHE_SCHEMA_VERSION = 2;
+const DEFAULT_MAX_RETRIES = 2;
 const OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch";
 const NPM_REGISTRY_BASE = "https://registry.npmjs.org";
 const CACHE_DIR = path.join(os.tmpdir(), "repodoctor-online-cache");
 
 interface CachePayload<T> {
+  schemaVersion: number;
   cachedAt: number;
+  integrity: string;
   data: T;
+}
+
+function computeIntegrity(data: unknown): string {
+  return createHash("sha256").update(JSON.stringify(data), "utf8").digest("hex");
 }
 
 async function readCache<T>(key: string, ttlMs: number): Promise<T | null> {
   try {
     const file = path.join(CACHE_DIR, `${key}.json`);
     const raw = await readFile(file, "utf8");
-    const parsed = JSON.parse(raw) as CachePayload<T>;
-    if (Date.now() - parsed.cachedAt <= ttlMs) {
-      return parsed.data;
+    const parsed = JSON.parse(raw) as Partial<CachePayload<T>>;
+    if (
+      parsed.schemaVersion !== CACHE_SCHEMA_VERSION ||
+      typeof parsed.cachedAt !== "number" ||
+      typeof parsed.integrity !== "string" ||
+      parsed.data === undefined
+    ) {
+      return null;
     }
-    return null;
+    if (Date.now() - parsed.cachedAt > ttlMs) {
+      return null;
+    }
+    if (computeIntegrity(parsed.data) !== parsed.integrity) {
+      // Cache integrity mismatch — ignore potentially poisoned entry
+      return null;
+    }
+    return parsed.data;
   } catch {
     return null;
   }
@@ -73,7 +93,12 @@ async function writeCache<T>(key: string, data: T): Promise<void> {
   try {
     await mkdir(CACHE_DIR, { recursive: true });
     const file = path.join(CACHE_DIR, `${key}.json`);
-    const payload: CachePayload<T> = { cachedAt: Date.now(), data };
+    const payload: CachePayload<T> = {
+      schemaVersion: CACHE_SCHEMA_VERSION,
+      cachedAt: Date.now(),
+      integrity: computeIntegrity(data),
+      data,
+    };
     await writeFile(file, JSON.stringify(payload), "utf8");
   } catch {
     // Non-fatal cache write error
@@ -110,14 +135,37 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  maxRetries: number = DEFAULT_MAX_RETRIES,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchFn(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(url, { ...init, signal: controller.signal });
+      // Retry on transient 429 (rate limit) or 5xx responses
+      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+        const retryAfterRaw = res.headers.get("retry-after");
+        const retryAfterMs = retryAfterRaw && /^\d+$/.test(retryAfterRaw)
+          ? Math.min(parseInt(retryAfterRaw, 10) * 1000, 5000)
+          : 250 * 2 ** attempt;
+        await new Promise((r) => setTimeout(r, retryAfterMs));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        continue;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 interface OsvBatchResponse {
@@ -199,6 +247,13 @@ async function queryOsvBatch(
       );
 
       if (!res.ok) {
+        if (res.status === 429) {
+          return {
+            vulnerabilities: [],
+            error: "OSV.dev API rate limit exceeded (HTTP 429). Retry later.",
+            fromCache: false,
+          };
+        }
         return {
           vulnerabilities: [],
           error: `OSV.dev API returned HTTP ${res.status}`,

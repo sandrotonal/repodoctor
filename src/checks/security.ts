@@ -1,5 +1,6 @@
 import type { Diagnostic } from "../core/types.js";
 import type { SecurityScan } from "../detectors/secrets.js";
+import { redactSensitiveText } from "../core/redact.js";
 
 export function checkSecurity(scan: SecurityScan): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
@@ -42,16 +43,17 @@ export function checkSecurity(scan: SecurityScan): Diagnostic[] {
     });
   }
 
-  // Check dangerous scripts
+  // Check dangerous scripts (command is redacted before leaving the detector)
   for (const script of scan.dangerousScripts) {
     diagnostics.push({
       id: `security.dangerous-script:${script.scriptName}`,
       severity: script.severity,
       title: `Suspicious script command in "${script.scriptName}"`,
-      message: `${script.reason}: "${script.command}"`,
-      recommendation: "Review this script to ensure it does not execute untrusted commands or delete critical paths.",
+      message: `${script.reason} (command redacted for safety: "${redactSensitiveText(script.command).slice(0, 80)}").`,
+      recommendation: "Review this script in package.json to ensure it does not execute untrusted commands or leak credentials.",
       category: "security",
       confidence: "high",
+      location: { file: "package.json" },
     });
   }
 

@@ -1,5 +1,6 @@
 import type { Diagnostic, ScanResult, Severity } from "../core/types.js";
 import { TOOL_VERSION } from "../core/version.js";
+import { redactSensitiveData } from "../core/redact.js";
 
 interface SarifRule {
   id: string;
@@ -53,7 +54,8 @@ function severityToSarifLevel(severity: Severity): "error" | "warning" | "note" 
   }
 }
 
-export function generateSarifReport(scanResult: ScanResult, version: string = TOOL_VERSION): string {
+export function generateSarifReport(rawResult: ScanResult, version: string = TOOL_VERSION): string {
+  const scanResult = redactSensitiveData(rawResult);
   const rulesMap = new Map<string, SarifRule>();
   const results: SarifResult[] = [];
 
