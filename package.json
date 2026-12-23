@@ -57,7 +57,7 @@
     "dev": "tsx src/index.ts"
   },
   "dependencies": {
-    "chalk": "^5.4.1",
+    "chalk": "^6.0.1",
     "commander": "^12.1.0",
     "semver": "^7.8.6",
     "typescript": "^5.7.2"
