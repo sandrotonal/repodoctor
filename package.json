@@ -63,12 +63,12 @@
     "typescript": "^5.7.2"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^26.6.12",
     "@types/semver": "^7.8.0",
-    "@vitest/coverage-v8": "^2.1.9",
-    "tsup": "^8.3.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "tsup": "^9.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^5.1.2"
   }
 }
